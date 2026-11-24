@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-db-rotate-master-key 1  "freersp-db-rotate-master-key " 
+.SH NAME
+freersp\-db\-rotate\-master\-key \- Give every tenant a new data key under a new master key, re\-encrypting every UPP and template (service stopped)
+.SH SYNOPSIS
+\fBfreersp db rotate\-master\-key\fR [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-new\-key\-file\fR> 
+.SH DESCRIPTION
+Give every tenant a new data key under a new master key, re\-encrypting every UPP and template (service stopped)
+.SH OPTIONS
+.TP
+\fB\-\-new\-key\-file\fR \fI<NEW_KEY_FILE>\fR
+The new master key file (`gen\-master\-key`); then point storage.master_key_file at it
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

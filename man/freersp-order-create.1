@@ -1,0 +1,73 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-order-create 1  "freersp-order-create " 
+.SH NAME
+freersp\-order\-create \- Create an order and print its activation code / QR code
+.SH SYNOPSIS
+\fBfreersp order create\fR [\fB\-\-single\fR] [\fB\-\-pool\fR] [\fB\-\-bundle\fR] [\fB\-\-profiles\fR] [\fB\-\-count\fR] [\fB\-\-matching\-id\fR] [\fB\-\-max\-downloads\fR] [\fB\-\-bind\-eid\fR] [\fB\-\-expires\fR] [\fB\-\-confirmation\-code\fR] [\fB\-\-note\fR] [\fB\-\-qr\fR] [\fB\-\-no\-terminal\-qr\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Create an order and print its activation code / QR code
+.SH OPTIONS
+.TP
+\fB\-\-single\fR
+One profile; retries by the same EID get it again
+.TP
+\fB\-\-pool\fR
+One profile per eUICC from the selected ones
+.TP
+\fB\-\-bundle\fR
+Several profiles for one eUICC, one per download
+.TP
+\fB\-\-profiles\fR \fI<PROFILES>\fR
+Profiles: comma separated ICCIDs, names, #ids, ICCID ranges A..B, name prefixes name* or group:NAME
+.TP
+\fB\-\-count\fR \fI<COUNT>\fR
+Number of profiles to take
+.TP
+\fB\-\-matching\-id\fR \fI<MATCHING_ID>\fR
+Explicit matching ID ([A\-Z0\-9\-]); default: random, 125 bits
+.TP
+\fB\-\-max\-downloads\fR \fI<MAX_DOWNLOADS>\fR
+Refuse the code after this many downloads
+.TP
+\fB\-\-bind\-eid\fR \fI<BIND_EID>\fR
+Only this EID may use the code
+.TP
+\fB\-\-expires\fR \fI<EXPIRES>\fR
+Expiry: duration (7d, 12h) or RFC 3339 time
+.TP
+\fB\-\-confirmation\-code\fR \fI<CONFIRMATION_CODE>\fR
+Require this confirmation code (adds `$$1` to the activation code)
+.TP
+\fB\-\-note\fR \fI<NOTE>\fR
+Free text (customer, ticket, ...)
+.TP
+\fB\-\-qr\fR \fI<QR>\fR
+Write order\-<id>.png/.svg (owner\-only) into this directory
+.TP
+\fB\-\-no\-terminal\-qr\fR
+Don\*(Aqt print the QR code to the terminal
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH EXTRA
+Order kinds and what each download of the activation code gets:
+
+  \-\-single   exactly one profile (retries by the same EID get it again)
+  \-\-pool     one profile per eUICC; each new EID gets the next available one
+  \-\-bundle   several profiles for one eUICC: the first download binds the
+             order to that EID, each further download gets the next profile
+
+One QR code, several profiles with lpac (bundle):
+
+  AC=\*(AqLPA:1$smdp.example.com$XXXXX\-XXXXX\-XXXXX\-XXXXX\-XXXXX\*(Aq
+  for i in 1 2 3; do lpac profile download \-a "$AC"; done
+  lpac notification process \-a \-r
+
+Profile selection (\-\-profiles): comma separated ICCIDs, names, #ids,
+ICCID ranges A..B, name prefixes name*, or group:NAME (a group\*(Aqs available
+profiles).  \-\-count N takes the first N unassigned available profiles (or
+the first N of \-\-profiles).

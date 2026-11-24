@@ -1,0 +1,26 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-db 1  "freersp-db " 
+.SH NAME
+freersp\-db \- Database maintenance
+.SH SYNOPSIS
+\fBfreersp db\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Database maintenance
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-db\-migrate(1)
+Create or upgrade the schema
+.TP
+freersp\-db\-encrypt\-upps(1)
+Encrypt UPPs still stored in the clear (needs storage.master_key_file)
+.TP
+freersp\-db\-rotate\-master\-key(1)
+Give every tenant a new data key under a new master key, re\-encrypting every UPP and template (service stopped)
+.TP
+freersp\-db\-copy(1)
+Copy the SQLite database (db_path, or \-\-db; all tables, ids kept) into an empty PostgreSQL or MySQL database, then set `db_url` to use it (see docs/database.md)

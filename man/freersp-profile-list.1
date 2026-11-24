@@ -1,0 +1,25 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-profile-list 1  "freersp-profile-list " 
+.SH NAME
+freersp\-profile\-list \- List profiles
+.SH SYNOPSIS
+\fBfreersp profile list\fR [\fB\-\-state\fR] [\fB\-\-search\fR] [\fB\-\-eid\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List profiles
+.SH OPTIONS
+.TP
+\fB\-\-state\fR \fI<STATE>\fR
+Only this state: available, reserved, downloaded, installed, enabled, disabled, deleted, retired or failed
+.TP
+\fB\-\-search\fR \fI<SEARCH>\fR
+Only profiles whose ICCID, name, EID, IMSI or MSISDN contains this text
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+Only profiles on this EID
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

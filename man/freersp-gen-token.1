@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-gen-token 1  "freersp-gen-token " 
+.SH NAME
+freersp\-gen\-token \- Create a random admin token (printed, or written to a new 0600 file)
+.SH SYNOPSIS
+\fBfreersp gen\-token\fR [\fB\-\-out\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Create a random admin token (printed, or written to a new 0600 file)
+.SH OPTIONS
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+Write the token to this new file (mode 600) instead of printing it
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

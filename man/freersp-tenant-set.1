@@ -1,0 +1,44 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-tenant-set 1  "freersp-tenant-set " 
+.SH NAME
+freersp\-tenant\-set \- Change quotas and policy
+.SH SYNOPSIS
+\fBfreersp tenant set\fR [\fB\-\-name\fR] [\fB\-\-max\-profiles\fR] [\fB\-\-max\-downloads\-per\-month\fR] [\fB\-\-imsi\-prefixes\fR] [\fB\-\-allow\-applets\fR] [\fB\-\-note\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fITENANT\fR> 
+.SH DESCRIPTION
+Change quotas and policy
+.SH OPTIONS
+.TP
+\fB\-\-name\fR \fI<NAME>\fR
+New display name
+.TP
+\fB\-\-max\-profiles\fR \fI<MAX_PROFILES>\fR
+Profile quota (`none`: unlimited)
+.TP
+\fB\-\-max\-downloads\-per\-month\fR \fI<MAX_DOWNLOADS_PER_MONTH>\fR
+BPPs per calendar month (`none`: unlimited)
+.TP
+\fB\-\-imsi\-prefixes\fR \fI<IMSI_PREFIXES>\fR
+IMSI prefixes besides the platform\*(Aqs (comma separated; empty to clear)
+.TP
+\fB\-\-allow\-applets\fR \fI<ALLOW_APPLETS>\fR
+Allow UPPs with applets (true or false)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+true
+.IP \(bu 2
+false
+.RE
+.TP
+\fB\-\-note\fR \fI<NOTE>\fR
+Free text for the platform\*(Aqs operators
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fITENANT\fR>
+

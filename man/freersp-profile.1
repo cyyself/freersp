@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-profile 1  "freersp-profile " 
+.SH NAME
+freersp\-profile \- Profile inventory
+.SH SYNOPSIS
+\fBfreersp profile\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Profile inventory
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-profile\-import(1)
+Import UPPs (SAIP DER files or directories of them) as `available`
+.TP
+freersp\-profile\-list(1)
+List profiles
+.TP
+freersp\-profile\-show(1)
+Show a profile with its history
+.TP
+freersp\-profile\-set\-state(1)
+Set the state manually (e.g. `installed \-\-eid <EID>` for profiles already in use)
+.TP
+freersp\-profile\-retire(1)
+Take a profile out of circulation
+.TP
+freersp\-profile\-recycle(1)
+Make a deleted/failed/retired profile available again (after a manual reset)
+.TP
+freersp\-profile\-edit(1)
+Edit descriptive fields
+.TP
+freersp\-profile\-remove(1)
+Remove a never\-downloaded profile from the database

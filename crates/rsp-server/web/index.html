@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSP Console</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="login-form" class="login-card">
+    <div class="brand brand-lg"><span class="logo">e</span><span>RSP Console</span></div>
+    <p class="muted" id="login-hint">SM-DP+ administration.</p>
+    <label id="login-user-row" class="hidden">User name<input id="login-user" autocomplete="username"></label>
+    <label><span id="login-secret-label">Admin token</span><input id="login-token" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary wide" type="submit">Sign in</button>
+    <p id="login-error" class="error-text"></p>
+  </form>
+</div>
+
+<!-- the portal's public pages: their top bar (with the test eSIM page on), sign-in cards, the test eSIM page (/demo) -->
+<header id="pub-top" class="pub-top hidden">
+  <div class="brand"><span class="logo">e</span><span id="pub-brand">RSP portal</span></div>
+  <nav class="pub-nav">
+    <a href="/demo" data-page="demo">Test eSIM</a>
+    <a href="/#/login" data-page="login" id="pub-login">Sign in</a>
+    <a href="/#/register" data-page="register" id="pub-register">Create an account</a>
+    <a href="/" data-page="console" id="pub-console" class="hidden">Console</a>
+  </nav>
+</header>
+
+<div id="auth" class="login hidden">
+  <div class="login-card" id="auth-card"></div>
+</div>
+
+<div id="public" class="public hidden">
+  <main id="public-content" class="pub-content"></main>
+</div>
+
+<div id="app" class="layout hidden">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">e</span><span id="brand-name">RSP Console</span></div>
+    <div id="scope-switch" class="scope-switch hidden"><select id="scope-select" aria-label="Organisation"></select></div>
+    <nav id="nav">
+      <a href="#/dashboard" data-page="dashboard"><span class="ico ico-dash"></span>Dashboard</a>
+      <div class="nav-section">Profile</div>
+      <a href="#/profiles" data-page="profiles"><span class="ico ico-sim"></span>Profile Fleet</a>
+      <a href="#/orders" data-page="orders"><span class="ico ico-qr"></span>Activation Codes</a>
+      <a href="#/templates" data-page="templates"><span class="ico ico-list"></span>Templates</a>
+      <div class="nav-section">Logs</div>
+      <a href="#/notifications" data-page="notifications"><span class="ico ico-bell"></span>Notifications</a>
+      <a href="#/sessions" data-page="sessions"><span class="ico ico-link"></span>Download Sessions</a>
+      <a href="#/requests" data-page="requests"><span class="ico ico-list"></span>ES9+ Requests</a>
+      <a href="#/logs" data-page="logs"><span class="ico ico-list"></span>Audit Log</a>
+      <div class="nav-section nav-org hidden">Organisation</div>
+      <a class="nav-org hidden" href="#/org" data-page="org"><span class="ico ico-gear"></span>Usage &amp; settings</a>
+      <a class="nav-org nav-owner hidden" href="#/members" data-page="members"><span class="ico ico-dash"></span>Members</a>
+      <a class="nav-org nav-owner hidden" href="#/apikeys" data-page="apikeys"><span class="ico ico-link"></span>API keys</a>
+      <div class="nav-section nav-platform hidden">Platform</div>
+      <a class="nav-platform hidden" href="#/tenants" data-page="tenants"><span class="ico ico-sim"></span>Tenants</a>
+      <a class="nav-platform hidden" href="#/users" data-page="users"><span class="ico ico-dash"></span>Users</a>
+      <a class="nav-platform hidden" href="#/outbox" data-page="outbox"><span class="ico ico-bell"></span>Outbox</a>
+      <div class="nav-section nav-server">System</div>
+      <a class="nav-server" href="#/settings" data-page="settings"><span class="ico ico-gear"></span>Server</a>
+    </nav>
+    <div class="sidebar-foot" id="server-chip"></div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <h1 id="page-title">Dashboard</h1>
+      <div class="topbar-right">
+        <button class="btn ghost hidden" id="demo-btn">Test eSIM</button>
+        <button class="btn ghost hidden" id="account-btn">Account</button>
+        <button class="btn ghost" id="refresh-btn" title="Refresh">Refresh</button>
+        <button class="btn ghost" id="logout-btn">Sign out</button>
+      </div>
+    </header>
+    <div id="banner" class="banner hidden"></div>
+    <section id="content" class="content"></section>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head"><h2 id="modal-title"></h2><button class="icon-btn" id="modal-close" aria-label="Close">×</button></div>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="/assets/app.js"></script>
+</body>
+</html>

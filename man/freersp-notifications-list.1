@@ -1,0 +1,28 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-notifications-list 1  "freersp-notifications-list " 
+.SH NAME
+freersp\-notifications\-list \- List received notifications
+.SH SYNOPSIS
+\fBfreersp notifications list\fR [\fB\-\-eid\fR] [\fB\-\-iccid\fR] [\fB\-\-kind\fR] [\fB\-\-limit\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List received notifications
+.SH OPTIONS
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+Only notifications from this EID
+.TP
+\fB\-\-iccid\fR \fI<ICCID>\fR
+Only notifications about this ICCID
+.TP
+\fB\-\-kind\fR \fI<KIND>\fR
+pir (installation result) or other (enable, disable, delete)
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR [default: 100]
+Show at most this many of the latest entries
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

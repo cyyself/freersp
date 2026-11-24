@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-profile-import 1  "freersp-profile-import " 
+.SH NAME
+freersp\-profile\-import \- Import UPPs (SAIP DER files or directories of them) as `available`
+.SH SYNOPSIS
+\fBfreersp profile import\fR [\fB\-\-meta\fR] [\fB\-\-spn\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATHS\fR] 
+.SH DESCRIPTION
+Import UPPs (SAIP DER files or directories of them) as `available`
+.SH OPTIONS
+.TP
+\fB\-\-meta\fR \fI<META>\fR
+Metadata JSON: a file (single UPP) or a directory with <name>.json per <name>.der. Fields: name, iccid, imsi, msisdn (k/opc are ignored)
+.TP
+\fB\-\-spn\fR \fI<SPN>\fR
+serviceProviderName for the imported profiles
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fIPATHS\fR]
+\&.der files or directories

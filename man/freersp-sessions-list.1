@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-sessions-list 1  "freersp-sessions-list " 
+.SH NAME
+freersp\-sessions\-list \- List the latest download sessions
+.SH SYNOPSIS
+\fBfreersp sessions list\fR [\fB\-\-state\fR] [\fB\-\-limit\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List the latest download sessions
+.SH OPTIONS
+.TP
+\fB\-\-state\fR \fI<STATE>\fR
+Only this state: initiated, authenticated, bpp_sent, completed, cancelled, failed or expired
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR [default: 50]
+Show at most this many of the latest entries
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

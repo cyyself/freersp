@@ -1,0 +1,25 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-login 1  "freersp-login " 
+.SH NAME
+freersp\-login \- Log in to a platform as an organisation, with its API key (kept in $XDG_CONFIG_HOME/freersp/login.toml, else ~/.config/freersp/)
+.SH SYNOPSIS
+\fBfreersp login\fR [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Log in to a platform as an organisation, with its API key (kept in $XDG_CONFIG_HOME/freersp/login.toml, else ~/.config/freersp/)
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH EXTRA
+Create an API key in the platform\*(Aqs portal (Organisation > API keys), then:
+
+  freersp login \-\-server https://portal.example.com     # paste the key (rsk_...)
+  freersp profile list
+  freersp template issue \*(AqMy network\*(Aq \-\-iccid ... \-\-imsi ...   # keys on stdin
+  freersp order create \-\-single \-\-profiles 8944... \-\-qr ./qr
+
+Commands work on that organisation with the key\*(Aqs role (viewer: read only).
+Without saving: \-\-server URL with \-\-api\-key\-file FILE or FREERSP_API_KEY. The
+login is kept in $XDG_CONFIG_HOME/freersp/login.toml, else ~/.config/freersp/ (mode 600); `freersp logout`
+removes it.

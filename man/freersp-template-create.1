@@ -1,0 +1,71 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-template-create 1  "freersp-template-create " 
+.SH NAME
+freersp\-template\-create \- Create a template from a base profile (SAIP DER, e.g. a TS.48 test profile)
+.SH SYNOPSIS
+\fBfreersp template create\fR [\fB\-\-spn\fR] [\fB\-\-mnc\-len\fR] [\fB\-\-keep\-operation\-mode\fR] [\fB\-\-ims\-domain\fR] [\fB\-\-pcscf\fR] [\fB\-\-profile\-name\fR] [\fB\-\-service\-provider\fR] [\fB\-\-op\-file\fR] [\fB\-\-shared\fR] [\fB\-\-suci\-key\fR] [\fB\-\-suci\-key\-id\fR] [\fB\-\-suci\-computed\-by\fR] [\fB\-\-suci\-null\fR] [\fB\-\-routing\-indicator\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-base\fR> <\fINAME\fR> 
+.SH DESCRIPTION
+Create a template from a base profile (SAIP DER, e.g. a TS.48 test profile)
+.SH OPTIONS
+.TP
+\fB\-\-base\fR \fI<BASE>\fR
+The base profile (.der)
+.TP
+\fB\-\-spn\fR \fI<SPN>\fR
+EF.SPN: the network name phones show
+.TP
+\fB\-\-mnc\-len\fR \fI<MNC_LEN>\fR
+MNC length (2 or 3)
+.TP
+\fB\-\-keep\-operation\-mode\fR
+Keep the base profile\*(Aqs UE operation mode (TS.48: type approval) instead of normal
+.TP
+\fB\-\-ims\-domain\fR \fI<IMS_DOMAIN>\fR
+IMS home domain (default: derived from each IMSI)
+.TP
+\fB\-\-pcscf\fR \fI<PCSCF>\fR
+P\-CSCF address (FQDN, IPv4 or IPv6); repeat for several
+.TP
+\fB\-\-profile\-name\fR \fI<PROFILE_NAME>\fR
+Inventory name of the profiles
+.TP
+\fB\-\-service\-provider\fR \fI<SERVICE_PROVIDER>\fR
+Service provider name shown in the phone\*(Aqs eSIM list
+.TP
+\fB\-\-op\-file\fR \fI<OP_FILE>\fR
+File holding the OP (32 hex digits): OPc is computed for rows without one
+.TP
+\fB\-\-shared\fR
+Usable by every organisation (templates of the default tenant only)
+.TP
+\fB\-\-suci\-key\fR \fI<FILE|HEX>\fR
+SUCI: the home network public key of your 5G core, a PEM public key file (`openssl pkey \-in KEY \-pubout`) or hex; X25519 is Profile A, P\-256 Profile B
+.TP
+\fB\-\-suci\-key\-id\fR \fI<ID>\fR
+SUCI: the key\*(Aqs identifier in the 5G core (1 to 255; open5gs: the hnet id)
+.TP
+\fB\-\-suci\-computed\-by\fR \fI<SUCI_COMPUTED_BY>\fR
+SUCI: who computes it, the phone (me, default) or the USIM (usim: the eUICC must support it)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+me
+.IP \(bu 2
+usim
+.RE
+.TP
+\fB\-\-suci\-null\fR
+SUCI: the null scheme, which does not conceal the IMSI
+.TP
+\fB\-\-routing\-indicator\fR \fI<ROUTING_INDICATOR>\fR
+5G routing indicator, 1 to 4 digits (your core\*(Aqs; often 0)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fINAME\fR>
+

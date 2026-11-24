@@ -1,0 +1,39 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-template 1  "freersp-template " 
+.SH NAME
+freersp\-template \- Profile templates: build profiles from a base profile and a sheet of subscriber data (ICCID, IMSI, KI, OPC, ...)
+.SH SYNOPSIS
+\fBfreersp template\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Profile templates: build profiles from a base profile and a sheet of subscriber data (ICCID, IMSI, KI, OPC, ...)
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-template\-list(1)
+List the templates (with \-\-tenant: that organisation\*(Aqs and the shared ones)
+.TP
+freersp\-template\-create(1)
+Create a template from a base profile (SAIP DER, e.g. a TS.48 test profile)
+.TP
+freersp\-template\-show(1)
+Show a template (#id or name)
+.TP
+freersp\-template\-delete(1)
+Delete a template (profiles built from it stay)
+.TP
+freersp\-template\-build(1)
+Build and import the profiles of a sheet
+.TP
+freersp\-template\-issue(1)
+Add one card built from the template and print its activation code, QR code and install link ("Generate AC")
+.SH EXTRA
+Sheets are CSV or tab\-separated text whose first line names the columns:
+ICCID, KI, IMSI (required), OPC, MSISDN, IMPI, IMPU, CC, GROUP, EXPIRE_TIME,
+PIN1, PIN2, PUK1, PUK2, ADM1, NAME (optional; `(M)`/`(O)` suffixes and C9 are
+ignored).  OPC may be empty when the template has an OP.  CC and EXPIRE_TIME
+(yyyy\-MM\-dd HH:mm:ss, in \-\-tz) apply to the activation codes made with \-\-codes.
+Every row is checked first: a sheet with errors imports nothing.

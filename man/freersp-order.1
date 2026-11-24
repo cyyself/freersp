@@ -1,0 +1,56 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-order 1  "freersp-order " 
+.SH NAME
+freersp\-order \- Orders and activation codes
+.SH SYNOPSIS
+\fBfreersp order\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Orders and activation codes
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-order\-create(1)
+Create an order and print its activation code / QR code
+.TP
+freersp\-order\-list(1)
+List orders (active ones unless \-\-all)
+.TP
+freersp\-order\-show(1)
+Show an order (by #id or matching ID)
+.TP
+freersp\-order\-revoke(1)
+Revoke an order
+.TP
+freersp\-order\-push(1)
+Push an order to an EID through the built\-in SM\-DS (`[smds]`): the device finds it when its LPA asks the SM\-DS, no QR code needed
+.TP
+freersp\-order\-unpush(1)
+Withdraw an order\*(Aqs push
+.TP
+freersp\-order\-pushes(1)
+List pushes (SM\-DS events)
+.TP
+freersp\-order\-qr(1)
+Print the activation code and render the QR code
+.SH EXTRA
+Order kinds and what each download of the activation code gets:
+
+  \-\-single   exactly one profile (retries by the same EID get it again)
+  \-\-pool     one profile per eUICC; each new EID gets the next available one
+  \-\-bundle   several profiles for one eUICC: the first download binds the
+             order to that EID, each further download gets the next profile
+
+One QR code, several profiles with lpac (bundle):
+
+  AC=\*(AqLPA:1$smdp.example.com$XXXXX\-XXXXX\-XXXXX\-XXXXX\-XXXXX\*(Aq
+  for i in 1 2 3; do lpac profile download \-a "$AC"; done
+  lpac notification process \-a \-r
+
+Profile selection (\-\-profiles): comma separated ICCIDs, names, #ids,
+ICCID ranges A..B, name prefixes name*, or group:NAME (a group\*(Aqs available
+profiles).  \-\-count N takes the first N unassigned available profiles (or
+the first N of \-\-profiles).

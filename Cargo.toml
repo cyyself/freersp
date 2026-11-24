@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/rsp-asn1", "crates/rsp-crypto", "crates/rsp-server", "crates/freersp", "crates/veuicc"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"

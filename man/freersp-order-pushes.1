@@ -1,0 +1,25 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-order-pushes 1  "freersp-order-pushes " 
+.SH NAME
+freersp\-order\-pushes \- List pushes (SM\-DS events)
+.SH SYNOPSIS
+\fBfreersp order pushes\fR [\fB\-\-eid\fR] [\fB\-\-open\fR] [\fB\-\-limit\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+List pushes (SM\-DS events)
+.SH OPTIONS
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+Only pushes to this EID
+.TP
+\fB\-\-open\fR
+Only those not downloaded yet
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR [default: 50]
+Show at most this many of the latest entries
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

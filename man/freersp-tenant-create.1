@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-tenant-create 1  "freersp-tenant-create " 
+.SH NAME
+freersp\-tenant\-create \- Create a tenant (active)
+.SH SYNOPSIS
+\fBfreersp tenant create\fR [\fB\-\-max\-profiles\fR] [\fB\-\-max\-downloads\-per\-month\fR] [\fB\-\-owner\fR] [\fB\-\-note\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-name\fR> <\fISLUG\fR> 
+.SH DESCRIPTION
+Create a tenant (active)
+.SH OPTIONS
+.TP
+\fB\-\-name\fR \fI<NAME>\fR
+Display name of the organisation
+.TP
+\fB\-\-max\-profiles\fR \fI<MAX_PROFILES>\fR
+Profile quota (default: the platform\*(Aqs)
+.TP
+\fB\-\-max\-downloads\-per\-month\fR \fI<MAX_DOWNLOADS_PER_MONTH>\fR
+Downloads (BPPs) per calendar month (default: the platform\*(Aqs)
+.TP
+\fB\-\-owner\fR \fI<OWNER>\fR
+Invite this e\-mail address as owner (portal)
+.TP
+\fB\-\-note\fR \fI<NOTE>\fR
+Free text for the platform\*(Aqs operators
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fISLUG\fR>
+Short id used in URLs ([a\-z0\-9\-])

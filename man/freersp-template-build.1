@@ -1,0 +1,34 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-template-build 1  "freersp-template-build " 
+.SH NAME
+freersp\-template\-build \- Build and import the profiles of a sheet
+.SH SYNOPSIS
+\fBfreersp template build\fR [\fB\-\-codes\fR] [\fB\-\-dry\-run\fR] [\fB\-\-tz\fR] [\fB\-\-group\fR] [\fB\-\-out\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fITEMPLATE\fR> <\fISHEET\fR> 
+.SH DESCRIPTION
+Build and import the profiles of a sheet
+.SH OPTIONS
+.TP
+\fB\-\-codes\fR
+Create an activation code for each profile
+.TP
+\fB\-\-dry\-run\fR
+Check every row, import nothing
+.TP
+\fB\-\-tz\fR \fI<TZ>\fR [default: UTC]
+Time zone of EXPIRE_TIME values: +08:00, \-05:30, UTC
+.TP
+\fB\-\-group\fR \fI<GROUP>\fR
+GROUP of rows without one
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+Write the results (with the activation codes) to this CSV file
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fITEMPLATE\fR>
+
+.TP
+<\fISHEET\fR>
+CSV or tab\-separated text (UTF\-8)

@@ -1,0 +1,34 @@
+[Unit]
+Description=freersp-server web console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/local/bin/freersp-server web -w /etc/rsp-server/web.toml
+LoadCredential=upstream-token:/etc/rsp-server/upstream-token
+# `systemctl reload` reads the TLS certificate files again (SIGHUP). Keys
+# passed with LoadCredential= are copied when the service starts: after
+# renewing such a key restart instead, or let the service read the key file
+# itself (e.g. SupplementaryGroups= with a group-readable key).
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

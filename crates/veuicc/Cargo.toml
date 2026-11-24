@@ -1,0 +1,23 @@
+[package]
+name = "veuicc"
+description = "Virtual SGP.22 eUICC (ISD-R) for testing an SM-DP+: test PKI, ES10 command handling, lpac stdio APDU driver"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+
+[[bin]]
+name = "veuicc"
+path = "src/main.rs"
+
+[dependencies]
+rsp-asn1 = { path = "../rsp-asn1" }
+rsp-crypto = { path = "../rsp-crypto" }
+thiserror = "2"
+anyhow = "1"
+hex = "0.4"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pem", "pkcs8"] }
+clap = { version = "4", features = ["derive"] }

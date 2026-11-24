@@ -1,0 +1,109 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-certs-generate 1  "freersp-certs-generate " 
+.SH NAME
+freersp\-certs\-generate \- Generate certificates and keys into a directory (never over existing files)
+.SH SYNOPSIS
+\fBfreersp certs generate\fR [\fB\-\-ci\-cert\fR] [\fB\-\-ci\-key\fR] [\fB\-\-ci\-cn\fR] [\fB\-\-ci\-org\fR] [\fB\-\-ci\-ou\fR] [\fB\-\-ci\-country\fR] [\fB\-\-ci\-oid\fR] [\fB\-\-ci\-days\fR] [\fB\-\-org\fR] [\fB\-\-smdp\fR] [\fB\-\-smdp\-cn\fR] [\fB\-\-smdp\-oid\fR] [\fB\-\-smdp\-host\fR] [\fB\-\-smds\fR] [\fB\-\-smds\-cn\fR] [\fB\-\-smds\-oid\fR] [\fB\-\-smds\-host\fR] [\fB\-\-eum\fR] [\fB\-\-eum\-cn\fR] [\fB\-\-eum\-org\fR] [\fB\-\-eum\-country\fR] [\fB\-\-iin\fR] [\fB\-\-eum\-days\fR] [\fB\-\-eum\-cert\fR] [\fB\-\-eum\-key\fR] [\fB\-\-euicc\fR] [\fB\-\-euicc\-cn\fR] [\fB\-\-days\fR] [\fB\-\-tls\-days\fR] [\fB\-\-crl\-url\fR] [\fB\-\-name\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-out\fR> 
+.SH DESCRIPTION
+Generate certificates and keys into a directory (never over existing files)
+.SH OPTIONS
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+Output directory (created if missing; existing files are never overwritten)
+.TP
+\fB\-\-ci\-cert\fR \fI<CI_CERT>\fR
+Issue with this CI certificate (DER or PEM), e.g. SGP.26\*(Aqs CERT_CI_ECDSA_NIST.der. Without it, a new CI is created
+.TP
+\fB\-\-ci\-key\fR \fI<CI_KEY>\fR
+The private key of \-\-ci\-cert (e.g. SGP.26\*(Aqs SK_CI_ECDSA_NIST.pem)
+.TP
+\fB\-\-ci\-cn\fR \fI<CI_CN>\fR
+New CI: common name [default: Test CI]
+.TP
+\fB\-\-ci\-org\fR \fI<CI_ORG>\fR
+New CI: organization
+.TP
+\fB\-\-ci\-ou\fR \fI<CI_OU>\fR
+New CI: organizational unit
+.TP
+\fB\-\-ci\-country\fR \fI<CI_COUNTRY>\fR
+New CI: country (two letters)
+.TP
+\fB\-\-ci\-oid\fR \fI<CI_OID>\fR
+New CI: subjectAltName registeredID [default: 2.999.1, as SGP.26]
+.TP
+\fB\-\-ci\-days\fR \fI<CI_DAYS>\fR
+New CI: validity in days [default: 12783, as SGP.26]
+.TP
+\fB\-\-org\fR \fI<ORG>\fR
+Organization (O) in the SM\-DP+ and SM\-DS certificates [default: ACME]
+.TP
+\fB\-\-smdp\fR
+SM\-DP+ certificates: DPauth, DPpb and, with \-\-smdp\-host, DP TLS
+.TP
+\fB\-\-smdp\-cn\fR \fI<SMDP_CN>\fR
+Common name of DPauth and DPpb [default: TEST SM\-DP+]
+.TP
+\fB\-\-smdp\-oid\fR \fI<SMDP_OID>\fR
+SM\-DP+ OID (subjectAltName registeredID) [default: 2.999.10, SGP.26\*(Aqs test OID]
+.TP
+\fB\-\-smdp\-host\fR \fI<SMDP_HOSTS>\fR
+Host name (or IP address) of the SM\-DP+ for the TLS certificate; the first host name of at most 64 characters is also its common name. Repeatable
+.TP
+\fB\-\-smds\fR
+SM\-DS certificates: DSauth and, with \-\-smds\-host, DS TLS
+.TP
+\fB\-\-smds\-cn\fR \fI<SMDS_CN>\fR
+Common name of DSauth [default: TEST SM\-DS]
+.TP
+\fB\-\-smds\-oid\fR \fI<SMDS_OID>\fR
+SM\-DS OID [default: 2.999.15, SGP.26\*(Aqs test OID]
+.TP
+\fB\-\-smds\-host\fR \fI<SMDS_HOSTS>\fR
+Host name (or IP address) of the SM\-DS for the TLS certificate. Repeatable
+.TP
+\fB\-\-eum\fR
+A new EUM certificate (issued by the CI)
+.TP
+\fB\-\-eum\-cn\fR \fI<EUM_CN>\fR
+New EUM: common name [default: EUM Test]
+.TP
+\fB\-\-eum\-org\fR \fI<EUM_ORG>\fR
+New EUM: organization; eUICC certificates carry it too [default: RSP Test EUM]
+.TP
+\fB\-\-eum\-country\fR \fI<EUM_COUNTRY>\fR
+New EUM: country (two letters)
+.TP
+\fB\-\-iin\fR \fI<IIN>\fR
+New EUM: the 8\-digit IIN (89...) its EIDs start with (name constraint) [default: 89049032]
+.TP
+\fB\-\-eum\-days\fR \fI<EUM_DAYS>\fR
+New EUM: validity in days [default: 12410, as SGP.26]
+.TP
+\fB\-\-eum\-cert\fR \fI<EUM_CERT>\fR
+Issue eUICC certificates with this existing EUM certificate instead (e.g. SGP.26\*(Aqs CERT_EUM_ECDSA_NIST.der; needs \-\-ci\-cert)
+.TP
+\fB\-\-eum\-key\fR \fI<EUM_KEY>\fR
+The private key of \-\-eum\-cert
+.TP
+\fB\-\-euicc\fR \fI<EUICCS>\fR
+An eUICC certificate for this EID (32 digits). Repeatable
+.TP
+\fB\-\-euicc\-cn\fR \fI<EUICC_CN>\fR
+Common name of the eUICC certificates [default: Test eUICC]
+.TP
+\fB\-\-days\fR \fI<DAYS>\fR
+Validity of DPauth, DPpb and DSauth in days [default: 3650]
+.TP
+\fB\-\-tls\-days\fR \fI<TLS_DAYS>\fR
+Validity of the TLS certificates in days [default: 398, as SGP.26]
+.TP
+\fB\-\-crl\-url\fR \fI<CRL_URLS>\fR
+CRL distribution point URL (repeatable). Default: those of an existing CI certificate, as SGP.26 does; for a new CI, SGP.26\*(Aqs test URLs
+.TP
+\fB\-\-name\fR \fI<NAME>\fR
+Name of the credential sets in the configuration snippet [default: own]
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

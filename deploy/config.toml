@@ -1,0 +1,196 @@
+# freersp configuration: /etc/rsp-server/config.toml
+# Relative paths are relative to this file.
+
+# Public SM-DP+ address (FQDN[:port]) the LPAs use. It goes into
+# serverSigned1.serverAddress, the activation codes and the notification
+# configuration of every downloaded profile. lpac compares it with the address
+# it connected to: behind nginx this is the public name, never 127.0.0.1.
+smdp_address = "testsmdpplus1.example.com"
+
+# SQLite database: it holds every UPP, i.e. all Ki/OPc. With its -wal and
+# -shm files (and [demo]'s demo/ directory), the only files the server writes.
+db_path = "/var/lib/rsp-server/rsp.db"
+
+# Or a PostgreSQL or MySQL database, which several servers can share
+# (docs/database.md; `freersp db copy --to URL` copies a SQLite database there).
+# To another host over TLS with the certificate checked, unless the URL turns
+# that off (?sslmode=disable, ?ssl=false).
+#db_url = "postgres://rsp@db.example.net/rsp"      # mysql://rsp@db.example.net/rsp
+#db_password_file = "credential:db-password"       # mode 600, not in this file
+#db_ca_file = "/etc/rsp-server/db-ca.pem"          # default: the public web roots
+
+# serviceProviderName for profiles without their own.
+default_spn = "Private LTE"
+
+# Download sessions expire after this many seconds (60 to 604800).
+session_timeout = 1800
+
+# Empty matchingId in the activation code (default SM-DP+ lookup): serve an
+# order bound to the requesting EID. false = refuse, like osmo-smdpp. With
+# the portal it serves only the default tenant's orders (any tenant can bind
+# an order to any EID). A push through the SM-DS is served either way.
+default_smdp_lookup = false
+
+[es9p]
+# Plain HTTP on loopback behind nginx doing TLS (recommended).
+listen = "127.0.0.1:8080"
+tls = false
+# Built-in TLS instead (rustls), e.g. with the SGP.26 DPtls certificate:
+# listen = "0.0.0.0:443"
+# tls = true
+# tls_cert = "certs/DPtls/CERT_S_SM_DP_TLS_NIST.pem"
+# tls_key = "credential:dptls.key"
+# (the systemd unit then needs CAP_NET_BIND_SERVICE; `systemctl reload`
+# reads the certificates again)
+# Peers whose X-Real-IP / X-Forwarded-For are trusted (for rate limiting and logs).
+trusted_proxies = ["127.0.0.1", "::1"]
+
+[admin]
+# Admin JSON API (+ web console). Two setups:
+#
+# 1. Single host: loopback only, reach the console with an SSH tunnel:
+#      ssh -L 8081:127.0.0.1:8081 smdp-host   then open http://127.0.0.1:8081/
+listen = "127.0.0.1:8081"
+web_ui = true
+#
+# 2. Web console on another host (`freersp-server web`, see deploy/web.toml):
+#    listen on the private interface with TLS and an allowlist, no local UI.
+#      freersp gen-admin-tls --out /etc/rsp-server/admin-tls --name rsp.internal --ip 10.0.0.5
+# listen = "10.0.0.5:8081"
+# web_ui = false
+# tls_cert = "admin-tls/admin.pem"
+# tls_key = "credential:admin-tls.key"
+# allowed_clients = ["10.0.0.6"]        # the web console host(s)
+#
+# Bearer token (>= 16 chars): `freersp gen-token --out /etc/rsp-server/admin-token`
+# (mode 600, passed to the service with LoadCredential=admin-token:..., see the unit).
+token_file = "credential:admin-token"
+# token = "..."
+# enabled = false                       # no admin API and no console on this server
+
+[pki]
+# CI certificates (files or directories, DER or PEM). The SGP.26 test CI and a
+# private test CI can both be listed.
+ci_certs = ["certs/CertificateIssuer/CERT_CI_ECDSA_NIST.der"]
+# brainpool = false   # osmo-smdpp -b; not supported by this build
+# Reject expired eUICC/EUM certificates (8.1.3/6.3). Off like osmo-smdpp: test
+# credentials are often expired.
+# enforce_euicc_cert_validity = false
+
+# Shortcut instead of ci_certs and [[pki.credentials]]: an osmo-smdpp style
+# certs directory (CertificateIssuer/, DPauth/, DPpb/; here, in [pki]).
+# osmo_certs_dir = "/opt/pysim/smdpp-data/certs"
+
+# One DPauth/DPpb pair per CI; the pair matching the CI the eUICC asks for is used.
+[[pki.credentials]]
+name = "sgp26-nist"
+dpauth_cert = "certs/DPauth/CERT_S_SM_DPauth_ECDSA_NIST.der"
+dpauth_key = "credential:dpauth.key"     # LoadCredential= in the unit
+dppb_cert = "certs/DPpb/CERT_S_SM_DPpb_ECDSA_NIST.der"
+dppb_key = "credential:dppb.key"
+
+[bpp]
+# "ppk": random profile protection keys sent in ReplaceSessionKeys (osmo-smdpp's
+# runtime path); "session-keys": protect the UPP directly with the session keys.
+protection = "ppk"
+# "per-pe" (default): segment per Profile Element within SGP.22's 1020-byte limit;
+# "pysim": exactly like pySim/osmo-smdpp (1008-byte chunks of the whole UPP,
+# full chunks are 1036 bytes on the wire).
+segmentation = "per-pe"
+profile_class = "operational"
+# host_id = "rsp-server"                # hostId of the BSP control reference template (1 to 16 bytes)
+
+[limits]
+# per server, in memory (several servers: each counts on its own); IPv6 per /64
+auth_failures_per_minute = 10       # authenticateClient failures per source IP
+initiations_per_minute = 60         # initiateAuthentication per source IP (handleNotification: 4x)
+max_body_bytes = 65536
+confirmation_code_retries = 3       # wrong codes per order before it is locked (reset on success)
+session_retention_days = 90         # finished sessions are kept for late PIRs
+max_unverified_notifications = 10000
+request_log_retention_days = 90     # es9p_requests: every ES9+ call and its result
+max_request_log_rows = 1000000
+max_notifications_per_tenant = 200000  # per organisation (the oldest dropped first)
+
+[storage]
+# Encryption of the UPPs (Ki/OPc) at rest: AES-256-GCM with a data key per
+# tenant, wrapped by this master key (64 hex digits). Required for the portal.
+#   freersp gen-master-key --out /etc/rsp-server/master.key
+# Keep an offline copy: without it the UPPs cannot be read. CLI runs outside the
+# unit: RSP_MASTER_KEY_FILE=/etc/rsp-server/master.key freersp ...
+# master_key_file = "credential:master.key"
+
+[portal]
+# Multi-tenant portal: anyone may register an organisation and distribute
+# SGP.26 test profiles (see docs/multi-tenant.md). Behind nginx
+# (deploy/nginx-rsp-portal.conf), or with built-in TLS (below).
+enabled = false
+listen = "127.0.0.1:8082"
+public_url = "https://portal.example.com"     # used in e-mail links
+# Without nginx: the same address as es9p.listen (with es9p.tls) serves the
+# portal on that port too, for the host name of public_url, with this
+# certificate (e.g. Let's Encrypt), chosen by SNI:
+# listen = "0.0.0.0:443"
+# tls_cert = "/etc/rsp-server/tls/portal.pem"
+# tls_key = "/etc/rsp-server/tls/portal.key"
+product_name = "RSP portal"
+# open: active once the e-mail is confirmed; approval: a platform admin
+# approves new organisations; invite: platform admins create organisations.
+registration = "approval"
+# terms_url = "https://portal.example.com/terms.html"
+# IMSI prefixes every tenant may distribute (MCC 001 test networks, 999 internal use);
+# grant more per tenant with `freersp tenant set <slug> --imsi-prefixes ...`
+allowed_imsi_prefixes = ["001", "999"]
+max_upp_bytes = 131072
+default_max_profiles = 1000                  # quotas of new organisations
+default_max_downloads_per_month = 1000
+max_tenants_per_user = 5
+max_orders_per_tenant = 10000                # activation codes, revoked ones included
+writes_per_minute = 60                       # changes per organisation on the tenant API
+session_hours = 12
+trusted_proxies = ["127.0.0.1", "::1"]
+# secure_cookies = true                      # false only for plain HTTP on loopback (tests)
+# password_iterations = 600000               # PBKDF2 for portal passwords
+# E-mail is off by default: accounts are active at sign-up (addresses are not
+# confirmed), there is no "forgot password" (platform admins set passwords:
+# console Users > Set password, or `freersp user set-password`), and invitation
+# links are shown to whoever invites, to pass on. registration = "open" needs it.
+# mail = true
+# With e-mail on: a sendmail-compatible command reading the message on stdin.
+# Under the hardened unit use msmtp (postfix's sendmail needs a setgid helper);
+# without a command, messages stay in the outbox (platform admins see it).
+mail_from = "portal@example.com"
+# mail_command = ["/usr/bin/msmtp", "-C", "/etc/rsp-server/msmtprc", "-t"]
+
+# Test eSIM page: a page of the portal (an option in its top bar) where anyone,
+# without an account, makes a test eSIM from one of the platform's templates,
+# with given or random ICCID/IMSI/Ki/OPc, and downloads it; deleted when its
+# activation code expires. Everything it makes is in its own SQLite database,
+# served under its own SM-DP+ address (see docs/demo.md). Needs [portal] enabled.
+#[demo]
+#enabled = true
+#smdp_address = "demo.smdp.example.com"   # its activation codes' SM-DP+ (another name or port)
+#listen = "127.0.0.1:8085"      # its ES9+, on its own database (= es9p.listen: by host name)
+#dir = "/var/lib/rsp-server/demo"   # its own SQLite database (default: demo/ next to db_path)
+#templates = ["TS.48"]          # `freersp template list`: the platform's own templates
+#lifetime_hours = 24
+#max_profiles = 500             # demo profiles at once
+#per_address_per_hour = 10
+#iccid_prefix = "8999"          # random ICCIDs: prefix, random digits, Luhn digit
+#imsi_prefix = "00101"          # random IMSIs
+#allowed_imsi_prefixes = ["001", "999"]   # IMSIs visitors may give
+
+# Built-in SM-DS (push to an EID without a QR code). Needs a DSauth certificate
+# chaining to a CI the eUICCs trust, and a second name for this server.
+#[smds]
+#enabled = true
+#address = "smds.example.com"
+#tenant_push = "any"        # any | known | none
+#max_open_events_per_tenant = 1000
+#pushes_per_hour = 500      # per organisation
+#tls_cert = "/etc/rsp-server/certs/DStls/CERT_SM_DS_TLS_NIST.pem"   # built-in TLS: presented for the SM-DS name
+#tls_key = "credential:ds-tls.key"                                  # DStls/SK_SM_DS_TLS_NIST.pem
+#[[pki.ds_credentials]]
+#name = "ds"
+#dsauth_cert = "/etc/rsp-server/certs/DSauth/CERT_S_SM_DSauth_ECDSA_NIST.der"
+#dsauth_key = "credential:dsauth.key"                               # DSauth/SK_S_SM_DSauth_ECDSA_NIST.pem

@@ -1,0 +1,38 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-tenant 1  "freersp-tenant " 
+.SH NAME
+freersp\-tenant \- Tenants (organisations) of the platform
+.SH SYNOPSIS
+\fBfreersp tenant\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+Tenants (organisations) of the platform
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-tenant\-list(1)
+List the tenants with their status and quotas
+.TP
+freersp\-tenant\-create(1)
+Create a tenant (active)
+.TP
+freersp\-tenant\-show(1)
+Show a tenant: status, quotas, policy, members
+.TP
+freersp\-tenant\-approve(1)
+Approve a pending tenant (status active)
+.TP
+freersp\-tenant\-suspend(1)
+Suspend a tenant: its activation codes are refused, its console is read\-only
+.TP
+freersp\-tenant\-activate(1)
+Re\-activate a suspended tenant
+.TP
+freersp\-tenant\-set(1)
+Change quotas and policy
+.TP
+freersp\-tenant\-delete(1)
+Delete a suspended tenant with all its profiles, orders and logs

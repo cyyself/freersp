@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Build, clippy and tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux, and macOS on Apple Silicon
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # unit and integration tests, pySim vectors, the in-process end-to-end
+      # scenarios with the virtual eUICC, and the man pages / command reference
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  # the server's integration tests on PostgreSQL and on MySQL (each test
+  # makes its own database there): docs/database.md
+  database:
+    name: Tests on ${{ matrix.db.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        db:
+          - name: PostgreSQL
+            image: postgres:16
+            port: 5432
+            health: pg_isready -U postgres
+            url: postgres://postgres:rsptest@127.0.0.1:5432/postgres?sslmode=disable
+          - name: MySQL
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1 -prsptest
+            url: mysql://root:rsptest@127.0.0.1:3306/mysql
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db:
+        image: ${{ matrix.db.image }}
+        # (each image reads its own)
+        env:
+          POSTGRES_PASSWORD: rsptest
+          MYSQL_ROOT_PASSWORD: rsptest
+        ports:
+          - ${{ matrix.db.port }}:${{ matrix.db.port }}
+        options: >-
+          --health-cmd "${{ matrix.db.health }}" --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        env:
+          RSP_TEST_DB_URL: ${{ matrix.db.url }}
+        run: cargo test -p rsp-server --tests --locked

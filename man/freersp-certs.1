@@ -1,0 +1,35 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-certs 1  "freersp-certs " 
+.SH NAME
+freersp\-certs \- SGP.26\-profile certificates with your own names (SM\-DP+, SM\-DS, CI, EUM, eUICC)
+.SH SYNOPSIS
+\fBfreersp certs\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+SGP.26\-profile certificates with your own names (SM\-DP+, SM\-DS, CI, EUM, eUICC)
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SH SUBCOMMANDS
+.TP
+freersp\-certs\-generate(1)
+Generate certificates and keys into a directory (never over existing files)
+.TP
+freersp\-certs\-show(1)
+Describe certificate files (DER or PEM) and check their signatures
+.SH EXTRA
+Signed with the SGP.26 test CI, the SM\-DP+ and SM\-DS certificates are accepted
+by every SGP.26 test eUICC. The CI key is SK_CI_ECDSA_NIST.pem in the SGP.26
+package from GSMA:
+
+  freersp certs generate \-\-out certs\-acme \\
+      \-\-ci\-cert CERT_CI_ECDSA_NIST.der \-\-ci\-key SK_CI_ECDSA_NIST.pem \\
+      \-\-org \*(AqACME Inc\*(Aq \-\-smdp\-cn \*(AqACME SM\-DP+\*(Aq \-\-smdp\-host smdp.acme.example \\
+      \-\-smds\-cn \*(AqACME SM\-DS\*(Aq \-\-smds\-host smds.acme.example
+
+Without \-\-ci\-cert, a new CI is made (\-\-ci\-cn ...). Only eUICCs that trust it
+accept its certificates, e.g. the virtual eUICC or your own eUICC builds;
+\-\-eum and \-\-euicc EID make the EUM and eUICC certificates for those.
+The files use the SGP.26 names (osmo\-smdpp layout); freersp.toml in the
+output directory is the configuration for them.

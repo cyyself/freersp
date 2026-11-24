@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-server-web 1  "freersp-server-web " 
+.SH NAME
+freersp\-server\-web \- Run the web console (may be on another host than `serve`); uses its own config file
+.SH SYNOPSIS
+\fBfreersp\-server web\fR [\fB\-w\fR|\fB\-\-web\-config\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Run the web console (may be on another host than `serve`); uses its own config file
+.SH OPTIONS
+.TP
+\fB\-w\fR, \fB\-\-web\-config\fR \fI<WEB_CONFIG>\fR [default: /etc/rsp\-server/web.toml]
+Web console configuration (TOML)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

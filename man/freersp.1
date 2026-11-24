@@ -1,0 +1,109 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp 1  "freersp 0.1.0" 
+.SH NAME
+freersp \- The tools of a freersp SM\-DP+ / SM\-DS: profiles, activation codes, templates, tenants, certificates
+.SH SYNOPSIS
+\fBfreersp\fR [\fB\-c\fR|\fB\-\-config\fR] [\fB\-\-db\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-t\fR|\fB\-\-tenant\fR] [\fB\-\-server\fR] [\fB\-\-api\-key\-file\fR] [\fB\-\-ca\-file\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+The tools of a freersp SM\-DP+ / SM\-DS: profiles, activation codes, templates, tenants, certificates
+.SH OPTIONS
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fI<CONFIG>\fR
+Configuration file (TOML)
+.TP
+\fB\-\-db\fR \fI<DB>\fR
+A SQLite database file (instead of db_path and db_url)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Verbose logging (debug)
+.TP
+\fB\-t\fR, \fB\-\-tenant\fR \fI<TENANT>\fR
+Act on one tenant (slug or #id); default: all tenants for reading, the `default` tenant for imports and new orders (an order of chosen profiles, or a card built from an organisation\*(Aqs template, belongs to their tenant).  As an organisation: check that the API key belongs to it
+.TP
+\fB\-\-server\fR \fI<SERVER>\fR
+Work as an organisation of a multi\-tenant platform: its portal URL (default: the saved login; see `freersp login \-\-help`).  Also FREERSP_SERVER (which \-c/\-\-db override)
+.TP
+\fB\-\-api\-key\-file\fR \fI<API_KEY_FILE>\fR
+File holding the organisation\*(Aqs API key (rsk_...); or FREERSP_API_KEY
+.TP
+\fB\-\-ca\-file\fR \fI<CA_FILE>\fR
+CA certificate (PEM) of the platform, when not publicly trusted
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+freersp\-login(1)
+Log in to a platform as an organisation, with its API key (kept in $XDG_CONFIG_HOME/freersp/login.toml, else ~/.config/freersp/)
+.TP
+freersp\-logout(1)
+Forget the saved platform login
+.TP
+freersp\-whoami(1)
+Show where commands go: the local database or a platform login
+.TP
+freersp\-db(1)
+Database maintenance
+.TP
+freersp\-profile(1)
+Profile inventory
+.TP
+freersp\-order(1)
+Orders and activation codes
+.TP
+freersp\-notifications(1)
+Received notifications
+.TP
+freersp\-sessions(1)
+Download sessions
+.TP
+freersp\-requests(1)
+ES9+ request log (every call and its result)
+.TP
+freersp\-events(1)
+Audit log
+.TP
+freersp\-template(1)
+Profile templates: build profiles from a base profile and a sheet of subscriber data (ICCID, IMSI, KI, OPC, ...)
+.TP
+freersp\-tenant(1)
+Tenants (organisations) of the platform
+.TP
+freersp\-user(1)
+Portal user accounts
+.TP
+freersp\-outbox(1)
+Portal e\-mails (queued, sent by portal.mail_command)
+.TP
+freersp\-gen\-master\-key(1)
+Create a master key for encryption at rest (storage.master_key_file)
+.TP
+freersp\-gen\-token(1)
+Create a random admin token (printed, or written to a new 0600 file)
+.TP
+freersp\-hash\-password(1)
+Hash a console user\*(Aqs password (read from stdin) for the web config
+.TP
+freersp\-gen\-admin\-tls(1)
+Create a CA + TLS certificate for the admin API, so a web console on another host can reach it (`admin.tls_cert` / web `upstream_ca`)
+.TP
+freersp\-certs(1)
+SGP.26\-profile certificates with your own names (SM\-DP+, SM\-DS, CI, EUM, eUICC)
+.SH EXTRA
+Where the commands go:
+
+  on the server       freersp \-c /etc/rsp\-server/config.toml profile list
+                      (or RSP_SERVER_CONFIG; /etc/rsp\-server/config.toml when
+                      it exists and you are not logged in to a platform)
+  as an organisation  freersp login \-\-server https://portal.example.com
+                      freersp profile list
+
+\-c and \-\-db always mean the local database. `freersp whoami` shows which one
+is used. db, tenant, user, outbox and `sessions expire` work on the server
+only. The server itself runs as `freersp\-server serve`.
+.SH VERSION
+v0.1.0

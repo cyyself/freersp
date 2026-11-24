@@ -1,0 +1,27 @@
+# freersp-server web console on its own host: /etc/rsp-server/web.toml
+# Run with: freersp-server web -w /etc/rsp-server/web.toml
+# Relative paths are relative to this file.
+
+# Listen on loopback behind nginx (TLS), or set tls_cert/tls_key for built-in TLS.
+listen = "127.0.0.1:8090"
+# tls_cert = "console.pem"
+# tls_key = "console.key.pem"
+
+# Admin API of the SM-DP+ host (its [admin] listen address, with TLS).
+upstream = "https://rsp.internal:8081"
+# CA of the SM-DP+ admin certificate (`freersp gen-admin-tls` on the SM-DP+ host
+# writes admin-ca.pem; copy only that file here).
+upstream_ca = "admin-ca.pem"
+# The SM-DP+ admin token (same value as its admin.token / admin.token_file).
+upstream_token_file = "credential:upstream-token"   # LoadCredential= in rsp-web.service
+
+session_hours = 12
+# Session cookie gets the Secure flag; keep true whenever users reach the console via HTTPS.
+secure_cookies = true
+trusted_proxies = ["127.0.0.1", "::1"]
+
+# Console users. Create hashes with:
+#   printf '%s' 'the password' | freersp hash-password
+[[users]]
+name = "admin"
+password_hash = "pbkdf2-sha256$600000$REPLACE$REPLACE"

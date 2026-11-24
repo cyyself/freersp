@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-gen-admin-tls 1  "freersp-gen-admin-tls " 
+.SH NAME
+freersp\-gen\-admin\-tls \- Create a CA + TLS certificate for the admin API, so a web console on another host can reach it (`admin.tls_cert` / web `upstream_ca`)
+.SH SYNOPSIS
+\fBfreersp gen\-admin\-tls\fR [\fB\-\-name\fR] [\fB\-\-ip\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-out\fR> 
+.SH DESCRIPTION
+Create a CA + TLS certificate for the admin API, so a web console on another host can reach it (`admin.tls_cert` / web `upstream_ca`)
+.SH OPTIONS
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+New directory for the CA, the certificate and their keys
+.TP
+\fB\-\-name\fR \fI<NAMES>\fR
+DNS name(s) of the SM\-DP+ host as the web console reaches it
+.TP
+\fB\-\-ip\fR \fI<IPS>\fR
+IP address(es) of the SM\-DP+ host
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

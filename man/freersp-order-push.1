@@ -1,0 +1,19 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-order-push 1  "freersp-order-push " 
+.SH NAME
+freersp\-order\-push \- Push an order to an EID through the built\-in SM\-DS (`[smds]`): the device finds it when its LPA asks the SM\-DS, no QR code needed
+.SH SYNOPSIS
+\fBfreersp order push\fR [\fB\-\-eid\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIORDER\fR> 
+.SH DESCRIPTION
+Push an order to an EID through the built\-in SM\-DS (`[smds]`): the device finds it when its LPA asks the SM\-DS, no QR code needed
+.SH OPTIONS
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+The EID (default: the one the order is bound to)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIORDER\fR>
+

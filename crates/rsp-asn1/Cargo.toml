@@ -1,0 +1,12 @@
+[package]
+name = "rsp-asn1"
+description = "SGP.22 (RSP) ASN.1 DER types for ES9+/ES10/ES8+, hand-written on a strict TLV codec"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+thiserror = "2"
+hex = "0.4"
+zeroize = { version = "1", features = ["derive", "serde"] }

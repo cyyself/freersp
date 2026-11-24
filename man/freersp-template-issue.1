@@ -1,0 +1,86 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-template-issue 1  "freersp-template-issue " 
+.SH NAME
+freersp\-template\-issue \- Add one card built from the template and print its activation code, QR code and install link ("Generate AC")
+.SH SYNOPSIS
+\fBfreersp template issue\fR [\fB\-\-keys\-file\fR] [\fB\-\-msisdn\fR] [\fB\-\-impi\fR] [\fB\-\-impu\fR] [\fB\-\-pin1\fR] [\fB\-\-pin2\fR] [\fB\-\-puk1\fR] [\fB\-\-puk2\fR] [\fB\-\-adm1\fR] [\fB\-\-name\fR] [\fB\-\-group\fR] [\fB\-\-confirmation\-code\fR] [\fB\-\-expires\fR] [\fB\-\-tz\fR] [\fB\-\-no\-code\fR] [\fB\-\-qr\fR] [\fB\-\-no\-terminal\-qr\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-iccid\fR> <\fB\-\-imsi\fR> <\fITEMPLATE\fR> 
+.SH DESCRIPTION
+Add one card built from the template and print its activation code, QR code and install link ("Generate AC")
+.SH OPTIONS
+.TP
+\fB\-\-iccid\fR \fI<ICCID>\fR
+ICCID, 19 or 20 digits
+.TP
+\fB\-\-imsi\fR \fI<IMSI>\fR
+IMSI, 14 or 15 digits
+.TP
+\fB\-\-keys\-file\fR \fI<KEYS_FILE>\fR
+File with KI and OPC (32 hex digits each, OPC optional when the template stores the OP). Without it: standard input, or a prompt that does not show them. Keys are never taken as arguments (the process list and shell history would show them)
+.TP
+\fB\-\-msisdn\fR \fI<MSISDN>\fR
+MSISDN, up to 20 digits with an optional leading +
+.TP
+\fB\-\-impi\fR \fI<IMPI>\fR
+IMS private identity (default: derived from the IMSI)
+.TP
+\fB\-\-impu\fR \fI<IMPU>\fR
+IMS public identity, a sip: or tel: URI
+.TP
+\fB\-\-pin1\fR \fI<PIN1>\fR
+PIN1, 4 to 8 digits
+.TP
+\fB\-\-pin2\fR \fI<PIN2>\fR
+PIN2, 4 to 8 digits
+.TP
+\fB\-\-puk1\fR \fI<PUK1>\fR
+PUK1, 8 digits
+.TP
+\fB\-\-puk2\fR \fI<PUK2>\fR
+PUK2, 8 digits
+.TP
+\fB\-\-adm1\fR \fI<ADM1>\fR
+ADM1, 4 to 8 digits or 16 hex digits
+.TP
+\fB\-\-name\fR \fI<NAME>\fR
+Inventory name of the profile (default: the template\*(Aqs)
+.TP
+\fB\-\-group\fR \fI<GROUP>\fR
+Group of the profile (e.g. a batch or customer)
+.TP
+\fB\-\-confirmation\-code\fR \fI<CONFIRMATION_CODE>\fR
+Require this confirmation code (adds `$$1` to the activation code)
+.TP
+\fB\-\-expires\fR \fI<EXPIRES>\fR
+Expiry of the activation code: a duration (7d, 12h), an RFC 3339 time, or yyyy\-MM\-dd HH:mm:ss in \-\-tz
+.TP
+\fB\-\-tz\fR \fI<TZ>\fR [default: UTC]
+Time zone of \-\-expires: +08:00, \-05:30, UTC
+.TP
+\fB\-\-no\-code\fR
+Only add the profile, without an activation code
+.TP
+\fB\-\-qr\fR \fI<QR>\fR
+Write the QR code (PNG and SVG) into this directory
+.TP
+\fB\-\-no\-terminal\-qr\fR
+Don\*(Aqt print the QR code to the terminal
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fITEMPLATE\fR>
+The template (configuration): name or #id
+.SH EXTRA
+The card goes through the same checks and build as a one\-row sheet. KI and OPC
+come from \-\-keys\-file, standard input (one per line; OPC may be left out when
+the template has an OP), or a prompt that does not show them:
+
+  printf \*(Aq%s\\n%s\\n\*(Aq "$KI" "$OPC" | freersp template issue \*(AqMy network\*(Aq \\
+      \-\-iccid 8988211000000000017 \-\-imsi 001010000000017 \-\-msisdn +15550017
+
+Prints the activation code (LPA:1$...), the QR code and the one\-tap install
+link (iOS 17.4+: https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=...).

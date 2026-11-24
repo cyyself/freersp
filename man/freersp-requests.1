@@ -1,0 +1,34 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-requests 1  "freersp-requests " 
+.SH NAME
+freersp\-requests \- ES9+ request log (every call and its result)
+.SH SYNOPSIS
+\fBfreersp requests\fR [\fB\-\-function\fR] [\fB\-\-ip\fR] [\fB\-\-eid\fR] [\fB\-\-order\fR] [\fB\-\-failed\fR] [\fB\-\-limit\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+ES9+ request log (every call and its result)
+.SH OPTIONS
+.TP
+\fB\-\-function\fR \fI<FUNCTION>\fR
+initiateAuthentication, authenticateClient, getBoundProfilePackage, handleNotification, cancelSession, or the SM\-DS\*(Aqs es11.initiateAuthentication, es11.authenticateClient
+.TP
+\fB\-\-ip\fR \fI<IP>\fR
+Only calls from this client IP address
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+Only calls of this EID
+.TP
+\fB\-\-order\fR \fI<ORDER>\fR
+Order (#id or matching ID)
+.TP
+\fB\-\-failed\fR
+Only failed calls
+.TP
+\fB\-\-limit\fR \fI<LIMIT>\fR [default: 50]
+Show at most this many of the latest entries
+.TP
+\fB\-\-json\fR
+Print JSON instead of text
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help

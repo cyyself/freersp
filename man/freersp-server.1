@@ -1,0 +1,37 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-server 1  "freersp-server 0.1.0" 
+.SH NAME
+freersp\-server \- freersp server: SM\-DP+ (SGP.22 ES9+), SM\-DS, admin API, portal and web console
+.SH SYNOPSIS
+\fBfreersp\-server\fR [\fB\-c\fR|\fB\-\-config\fR] [\fB\-\-db\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+freersp server: SM\-DP+ (SGP.22 ES9+), SM\-DS, admin API, portal and web console
+.SH OPTIONS
+.TP
+\fB\-c\fR, \fB\-\-config\fR \fI<CONFIG>\fR
+Configuration file (TOML)
+.TP
+\fB\-\-db\fR \fI<DB>\fR
+A SQLite database file (instead of db_path and db_url)
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Verbose logging (debug)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+freersp\-server\-serve(1)
+Run the ES9+ server and the admin API / web console
+.TP
+freersp\-server\-web(1)
+Run the web console (may be on another host than `serve`); uses its own config file
+.SH EXTRA
+The tools (profiles, activation codes, templates, tenants, certificates, database
+maintenance) are in the `freersp` command: freersp \-c CONFIG \-\-help
+.SH VERSION
+v0.1.0

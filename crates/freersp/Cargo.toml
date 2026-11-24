@@ -1,0 +1,51 @@
+[package]
+name = "freersp"
+description = "freersp: the tools of a freersp platform (profiles, activation codes, templates, tenants, certificates), on the server or as an organisation through the portal API"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+
+[[bin]]
+name = "freersp"
+path = "src/main.rs"
+
+[lib]
+name = "freersp"
+path = "src/lib.rs"
+
+[dependencies]
+rsp-server = { path = "../rsp-server" }
+rsp-asn1 = { path = "../rsp-asn1" }
+rsp-crypto = { path = "../rsp-crypto" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+anyhow = "1"
+hex = "0.4"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["derive", "serde"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+clap = { version = "4", features = ["derive", "env", "string"] }
+clap_mangen = "0.3"
+toml = "0.8"
+humantime = "2"
+libc = "0.2"
+bytes = "1.9"
+http = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "logging"] }
+http-body-util = "0.1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+veuicc = { path = "../veuicc" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

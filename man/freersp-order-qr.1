@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-order-qr 1  "freersp-order-qr " 
+.SH NAME
+freersp\-order\-qr \- Print the activation code and render the QR code
+.SH SYNOPSIS
+\fBfreersp order qr\fR [\fB\-\-out\fR] [\fB\-\-no\-terminal\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIORDER\fR> 
+.SH DESCRIPTION
+Print the activation code and render the QR code
+.SH OPTIONS
+.TP
+\fB\-\-out\fR \fI<OUT>\fR
+Write order\-<id>.png/.svg (owner\-only) into this directory
+.TP
+\fB\-\-no\-terminal\fR
+Skip the terminal QR code
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIORDER\fR>
+

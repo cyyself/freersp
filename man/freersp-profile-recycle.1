@@ -1,0 +1,22 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-profile-recycle 1  "freersp-profile-recycle " 
+.SH NAME
+freersp\-profile\-recycle \- Make a deleted/failed/retired profile available again (after a manual reset)
+.SH SYNOPSIS
+\fBfreersp profile recycle\fR [\fB\-\-force\fR] [\fB\-\-note\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIICCID\fR> 
+.SH DESCRIPTION
+Make a deleted/failed/retired profile available again (after a manual reset)
+.SH OPTIONS
+.TP
+\fB\-\-force\fR
+Allow it from a state that may still be on an eUICC
+.TP
+\fB\-\-note\fR \fI<NOTE>\fR
+Recorded in the audit log
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIICCID\fR>
+

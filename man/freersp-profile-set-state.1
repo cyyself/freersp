@@ -1,0 +1,28 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-profile-set-state 1  "freersp-profile-set-state " 
+.SH NAME
+freersp\-profile\-set\-state \- Set the state manually (e.g. `installed \-\-eid <EID>` for profiles already in use)
+.SH SYNOPSIS
+\fBfreersp profile set\-state\fR [\fB\-\-eid\fR] [\fB\-\-force\fR] [\fB\-\-note\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIICCID\fR> <\fISTATE\fR> 
+.SH DESCRIPTION
+Set the state manually (e.g. `installed \-\-eid <EID>` for profiles already in use)
+.SH OPTIONS
+.TP
+\fB\-\-eid\fR \fI<EID>\fR
+The eUICC the profile is on (for installed, enabled, disabled)
+.TP
+\fB\-\-force\fR
+Allow making an installed profile available again
+.TP
+\fB\-\-note\fR \fI<NOTE>\fR
+Recorded in the audit log
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fIICCID\fR>
+
+.TP
+<\fISTATE\fR>
+

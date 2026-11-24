@@ -1,0 +1,16 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH freersp-db-encrypt-upps 1  "freersp-db-encrypt-upps " 
+.SH NAME
+freersp\-db\-encrypt\-upps \- Encrypt UPPs still stored in the clear (needs storage.master_key_file)
+.SH SYNOPSIS
+\fBfreersp db encrypt\-upps\fR [\fB\-\-accept\-plaintext\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Encrypt UPPs still stored in the clear (needs storage.master_key_file)
+.SH OPTIONS
+.TP
+\fB\-\-accept\-plaintext\fR
+Also when the database was already converted (UPPs in the clear appeared afterwards: only after checking where they came from)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
