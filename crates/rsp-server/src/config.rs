@@ -67,14 +67,19 @@ pub struct Config {
 pub struct DemoConfig {
     pub enabled: bool,
     /// The page's own directory: its SQLite database (`demo.db`) holds every
-    /// demo profile, activation code, session and log, never the main
-    /// database.  Default: `demo/` next to `db_path`.
+    /// demo profile, activation code, session and log, not the main
+    /// database (on the SM-DP+'s address, a download starts there: see
+    /// `docs/demo.md`).  Default: `demo/` next to `db_path`.
     pub dir: Option<PathBuf>,
-    /// The SM-DP+ address in demo activation codes (FQDN[:port] or IP[:port]):
-    /// another address than `smdp_address`, served from the demo database.
+    /// The SM-DP+ address in demo activation codes (FQDN[:port] or IP[:port]).
+    /// Empty (the default) or `smdp_address`: the SM-DP+'s own address, whose
+    /// ES9+ hands a download over to the demo database once the matching ID
+    /// names one of its codes (one server only, see `docs/demo.md`).  Another
+    /// address: served by a second ES9+ on the demo database (`listen`).
     pub smdp_address: String,
-    /// Its ES9+ listener (TLS as `[es9p]`).  The same address as `es9p.listen`:
-    /// that listener, by host name (`smdp_address` needs a host name of its own).
+    /// The ES9+ listener of a demo address of its own (TLS as `[es9p]`).  The
+    /// same address as `es9p.listen`: that listener, by host name (the demo
+    /// address needs a host name of its own).  Unused on the SM-DP+'s address.
     pub listen: SocketAddr,
     /// Names of the platform's own templates visitors choose from; the first is the default.
     pub templates: Vec<String>,
@@ -461,6 +466,55 @@ fn check_secret_mode(f: &Path) -> Result<()> {
     Ok(())
 }
 
+/// An address as in activation codes: `host[:port]`, the host a name
+/// (dot-separated labels of letters, digits, `-` and `_`, maybe with the
+/// root's dot at the end), an IPv4 address
+/// or an IPv6 address in brackets; the port 1 to 65535.
+pub fn is_authority(a: &str) -> bool {
+    let (host_ok, port) = match a.strip_prefix('[') {
+        Some(rest) => {
+            let Some((h, after)) = rest.split_once(']') else { return false };
+            let port = match after {
+                "" => None,
+                p => match p.strip_prefix(':') {
+                    Some(p) => Some(p),
+                    None => return false,
+                },
+            };
+            (h.parse::<std::net::Ipv6Addr>().is_ok(), port)
+        }
+        None => {
+            let (h, port) = match a.rsplit_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (a, None),
+            };
+            let label = |l: &str| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+            // (an absolute name may end with the root's dot)
+            let h = h.strip_suffix('.').unwrap_or(h);
+            // all digits at the end: an IPv4 address (no top-level domain is), in full
+            let numeric = h.rsplit('.').next().is_some_and(|l| !l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()));
+            (h.len() <= 253 && h.split('.').all(label) && (!numeric || h.parse::<std::net::Ipv4Addr>().is_ok()), port)
+        }
+    };
+    // (the port as LPAs write it: no leading zero)
+    host_ok && port.is_none_or(|p| p.len() <= 5 && !p.starts_with('0') && p.bytes().all(|c| c.is_ascii_digit()) && matches!(p.parse::<u32>(), Ok(1..=65535)))
+}
+
+/// (host, port) of a valid address ([`is_authority`]), 443 when it names
+/// none; the host without the root's dot, an IP address in one spelling.
+fn endpoint(a: &str) -> (String, u16) {
+    let port = match a.strip_prefix('[') {
+        Some(rest) => rest.split_once("]:").map(|(_, p)| p),
+        None => a.rsplit_once(':').map(|(_, p)| p),
+    };
+    let host = crate::serve::host_of(a);
+    let host = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => host.trim_end_matches('.').to_string(),
+    };
+    (host, port.and_then(|p| p.parse().ok()).unwrap_or(443))
+}
+
 fn default_smdp_address() -> String {
     "testsmdpplus1.example.com".into()
 }
@@ -695,8 +749,8 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         self.check_numbers()?;
-        if self.smdp_address.is_empty() || self.smdp_address.contains('$') || self.smdp_address.contains('/') {
-            bail!("smdp_address must be an FQDN[:port]");
+        if !is_authority(&self.smdp_address) {
+            bail!("smdp_address must be host[:port] (a host name, an IPv4 address or an [IPv6] address)");
         }
         if self.admin.tls_cert.is_some() != self.admin.tls_key.is_some() {
             bail!("admin.tls_cert and admin.tls_key go together");
@@ -714,8 +768,8 @@ impl Config {
         }
         if self.smds.enabled {
             let a = &self.smds.address;
-            if a.is_empty() || a.contains('$') || a.contains('/') {
-                bail!("smds.address must be an FQDN[:port]");
+            if !is_authority(a) {
+                bail!("smds.address must be host[:port] (a host name, an IPv4 address or an [IPv6] address)");
             }
             // by host name: TLS certificates are chosen by name (SNI), whatever the port
             if crate::serve::host_of(a) == crate::serve::host_of(&self.smdp_address) {
@@ -806,19 +860,24 @@ impl Config {
         if !self.portal.enabled {
             bail!("the test eSIM page ([demo]) is a page of the portal: set portal.enabled (registration = \"invite\" if nobody may sign up)");
         }
-        let a = &d.smdp_address;
-        if a.is_empty() || a.contains('$') || a.contains('/') {
-            bail!("demo.smdp_address must be an FQDN[:port] (the SM-DP+ address of demo activation codes)");
+        let a = self.demo_smdp_address();
+        if !is_authority(a) {
+            bail!("demo.smdp_address must be host[:port] (a host name, an IPv4 address or an [IPv6] address): the SM-DP+ address of demo activation codes");
         }
         let host = crate::serve::host_of(a);
-        if a.eq_ignore_ascii_case(&self.smdp_address) {
-            bail!("demo.smdp_address must differ from smdp_address: demo codes are served from the demo database");
-        }
         let main_db = self.db_path.canonicalize().unwrap_or_else(|_| self.db_path.clone());
         if self.demo_db_path() == self.db_path || self.demo_db_path() == main_db {
             bail!("demo.dir: the demo database would be the main database");
         }
-        if d.listen == self.es9p.listen {
+        if !self.demo_shares_smdp() && endpoint(a) == endpoint(&self.smdp_address) {
+            bail!("demo.smdp_address {a:?} is the SM-DP+'s address ({:?}) written another way: leave it empty for that", self.smdp_address);
+        }
+        if self.smds.enabled && host == crate::serve::host_of(&self.smds.address) {
+            bail!("demo.smdp_address needs a host name other than smds.address's");
+        }
+        if self.demo_shares_smdp() {
+            // the SM-DP+'s own ES9+ serves the codes: no listener of its own
+        } else if d.listen == self.es9p.listen {
             // one listener, told apart by host name
             if host.parse::<std::net::IpAddr>().is_ok() {
                 bail!("demo.listen is the ES9+ listener: demo.smdp_address needs a host name (requests are told apart by it), or give the demo a listener of its own");
@@ -891,6 +950,22 @@ impl Config {
     /// The test eSIM page's own database.
     pub fn demo_db_path(&self) -> PathBuf {
         self.demo_dir().join("demo.db")
+    }
+
+    /// The SM-DP+ address in demo activation codes: `demo.smdp_address`, or
+    /// the SM-DP+'s own (as written there) when it is empty or the same.
+    pub fn demo_smdp_address(&self) -> &str {
+        if self.demo.smdp_address.is_empty() || self.demo.smdp_address.eq_ignore_ascii_case(&self.smdp_address) {
+            &self.smdp_address
+        } else {
+            &self.demo.smdp_address
+        }
+    }
+
+    /// Demo activation codes name the SM-DP+'s own address: its ES9+ hands
+    /// their downloads over to the demo database (no listener of their own).
+    pub fn demo_shares_smdp(&self) -> bool {
+        self.demo.enabled && self.demo_smdp_address().eq_ignore_ascii_case(&self.smdp_address)
     }
 
     /// The portal is served on the ES9+ listener (one address, by host name).
@@ -1032,6 +1107,20 @@ impl WebConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authorities() {
+        for a in ["smdp.example.com", "smdp.example.com:8443", "smdp.example.com.", "smdp.example.com.:8443", "SMDP-1.Example.com", "_x.example", "192.0.2.1:443", "localhost", "[2001:db8::1]", "[2001:db8::1]:8443"] {
+            assert!(is_authority(a), "{a}");
+        }
+        for a in ["", ".", "smdp.example.com:", "smdp.example.com:0", "smdp.example.com:65536", "smdp.example.com:bogus", "smdp.example.com..", "a..b", "-a.example", "a$b", "a/b", "a b", "2001:db8::1", "[2001:db8::1", "[2001:db8::1]x", "[smdp]:443", "smdp.example.com:+443", "smdp.example.com:08443", "999.999.999.999", "127.1", "a.123"] {
+            assert!(!is_authority(a), "{a}");
+        }
+        // one endpoint, spelled several ways
+        assert_eq!(endpoint("[2001:db8::1]"), endpoint("[2001:0DB8:0:0:0:0:0:1]:443"));
+        assert_eq!(endpoint("Smdp.Example.com."), endpoint("smdp.example.com:443"));
+        assert_ne!(endpoint("smdp.example.com"), endpoint("smdp.example.com:8443"));
+    }
 
     /// The portal on the ES9+ listener: its own host name, and TLS matching ES9+'s.
     #[test]

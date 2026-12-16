@@ -342,8 +342,14 @@ pub async fn run(cfg: Config) -> Result<()> {
         tracing::warn!("default_smdp_lookup is on with the portal: any tenant can push a profile to an eUICC that does a default SM-DP+ lookup, by binding an order to its EID");
     }
     let pki = Arc::new(ServerPki::load(&cfg.pki)?);
-    let st = Arc::new(AppState::new(cfg.clone(), db.clone(), pki.clone()));
-    let mut app = es9p::router(st);
+    // the test eSIM page (below), first: on the SM-DP+'s own address, its
+    // downloads are handed over by the main ES9+
+    let demo_state = if cfg.demo.enabled { Some(crate::demo::DemoState::new(cfg.clone(), db.clone())?) } else { None };
+    let mut st = AppState::new(cfg.clone(), db.clone(), pki.clone());
+    if let (Some(ds), true) = (&demo_state, cfg.demo_shares_smdp()) {
+        st.demo = Some(ds.es9p_state(pki.clone()));
+    }
+    let mut app = es9p::router(Arc::new(st));
     reload_on_sighup();
 
     // housekeeping: expire sessions every minute, prune hourly
@@ -390,17 +396,20 @@ pub async fn run(cfg: Config) -> Result<()> {
 
     // portal: its own listener, or the ES9+ one (by host name)
     // the test eSIM page: a page of the portal with a database of its own
-    // (in demo.dir) and an ES9+ for its codes, on its own listener or on the
-    // ES9+ listener by host name; its profiles are deleted when they
-    // expire, also once it is switched off
-    let demo = if cfg.demo.enabled {
-        let ds = crate::demo::DemoState::new(cfg.clone(), db.clone())?;
+    // (in demo.dir) and an ES9+ for its codes: the SM-DP+'s own (handing
+    // their downloads over), or for an address of their own, on its own
+    // listener or on the ES9+ listener by host name; its profiles are
+    // deleted when they expire, also once it is switched off
+    let demo = if let Some(ds) = demo_state {
         crate::demo::spawn_purge(ds.demo_db().clone(), cfg.clone());
-        let es9 = ds.es9p(pki.clone());
-        if cfg.demo.listen == cfg.es9p.listen {
+        if cfg.demo_shares_smdp() {
+            tracing::info!("test eSIM codes on the SM-DP+'s own address ({}): their downloads move to the demo database", cfg.smdp_address);
+        } else if cfg.demo.listen == cfg.es9p.listen {
+            let es9 = ds.es9p(pki.clone());
             app = by_host(app, es9, host_of(&cfg.demo.smdp_address));
             tracing::info!("test eSIM codes ({}) on the ES9+ listener, by host name", cfg.demo.smdp_address);
         } else {
+            let es9 = ds.es9p(pki.clone());
             let listener = tokio::net::TcpListener::bind(cfg.demo.listen).await.with_context(|| format!("binding the test eSIM page's ES9+ listener {}", cfg.demo.listen))?;
             let tls = match (cfg.es9p.tls, &cfg.es9p.tls_cert, &cfg.es9p.tls_key) {
                 (true, Some(c), Some(k)) => Some(load_tls(c, k).context("demo ES9+ TLS")?),

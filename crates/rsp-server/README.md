@@ -11,7 +11,8 @@ the library that `freersp` (the tools) is built on.
   `admin.web_ui` the web console;
 * with `[portal]`, the multi-tenant portal and its tenant API, and with
   `[demo]` the test eSIM page; both may share the ES9+ listener, told apart
-  by host name.
+  by host name.  The test eSIM page's codes name the SM-DP+'s address by
+  default (its ES9+ hands their downloads over to the page's database).
 
 `freersp-server web` serves the web console on another host and proxies it
 to the admin API.

@@ -18,13 +18,50 @@ sign-in page links to it, and so does the console's **Test eSIM** button.
   codes, sessions, notifications, ES9+ requests, audit entries) is in its
   own SQLite database, `demo.db` in a dedicated directory (`demo.dir`,
   default `demo/` next to `db_path`): never in the main database, also when
-  that is PostgreSQL or MySQL. Removing that directory removes every trace of
-  the demo. With several servers on one database, enable the page on one of
-  them and send `demo.smdp_address` there ([database.md](database.md#several-servers)).
-* **Its own SM-DP+ address:** demo activation codes name `demo.smdp_address`,
-  served by a second ES9+ on the demo database (ES9+ learns which database a
-  download belongs to from the address the LPA uses). It listens on
-  `demo.listen`, or on the main ES9+ listener by its host name.
+  that is PostgreSQL or MySQL. One exception, on the SM-DP+'s address: a
+  download starts in the main database and moves once its matching ID shows
+  that it is the demo's (below). What comes before that stays there until
+  the main database prunes its logs: a download that stops early (say, a
+  phone that does not trust the test CI) and requests refused by the rate
+  limits, with the device's address and User-Agent. Otherwise, removing
+  that directory removes the demo's records (the server's own log, on
+  standard error, keeps what it logged). With several
+  servers on one database, enable the page on one of them, give it an
+  address of its own and send that address there
+  ([database.md](database.md#several-servers)).
+* **SM-DP+ address:** demo activation codes name the SM-DP+'s own address
+  (`smdp_address`), unless `demo.smdp_address` names another. A second ES9+,
+  on the demo database, serves them.
+  * **On the SM-DP+'s address** (the default), the SM-DP+'s ES9+ starts
+    every download, since initiateAuthentication carries no matching ID.
+    At authenticateClient, the session moves to the demo database, with
+    the log of its initiateAuthentication, when two things hold: the
+    matching ID names a demo code (and none of the main database's), and
+    the response is signed by an eUICC over that session (its transaction
+    ID, challenge and address). The rest of the download follows its
+    transaction, also the installation result of a profile deleted before
+    the result came (the demo database keeps the transaction IDs of a
+    deleted profile's sessions for a day). The requests of one transaction
+    are handled one at a time.
+  * **Later notifications** go to the database that knows the ICCID on
+    that eUICC better: a copy installed there, then one delivered to it
+    but not confirmed, then one reserved for it, then history (a failed
+    copy, or the sequence numbers applied, which outlive a deleted copy).
+    When both know it equally, the main database gets it; what one database
+    applied for the ICCID on that eUICC makes older notifications stale in
+    the other too. When
+    both delivered a copy of the ICCID to that eUICC (a visitor gave the
+    ICCID of one of yours), the notification cannot be told apart: the main
+    database records it as ambiguous and neither copy changes, as with two
+    copies in one database.
+  * A refused attempt (a code of neither) stays in the main database. If a
+    database cannot be reached, the request fails, to be retried; it never
+    goes to the other database instead. Once the page is switched off (or
+    given an address of its own), the SM-DP+'s database takes what eUICCs
+    still send for the page's profiles.
+  * **At an address of its own** (another host name or port), the demo's
+    ES9+ listens on `demo.listen`, or on the main ES9+ listener by its host
+    name.
 * **Templates:** profiles are built from your own templates (the platform's,
   not an organisation's). Visitors choose one of `demo.templates`.
 * **Test networks only:** a given IMSI must start with one of
@@ -41,11 +78,12 @@ sign-in page links to it, and so does the console's **Test eSIM** button.
   as every UPP) and never logged. A Ki or OPc the visitor gave is never sent
   back.
 * **Activation codes:** the matching ID is a SHA-256 (of 32 random bytes),
-  64 upper-case hex digits: `LPA:1$demo.smdp.example.com$<64 hex digits>`.
+  64 upper-case hex digits: `LPA:1$smdp.example.com$<64 hex digits>`.
 * **Lifetime:** a demo profile's activation code expires
   `demo.lifetime_hours` after it was made (24 by default). Within a minute
   after, the profile, the code and their records (sessions, ES9+ requests,
-  notifications, audit entries) are deleted; a download under way is let
+  notifications, audit entries) are deleted, but for the transaction IDs
+  and times of its sessions, kept a day; a download under way is let
   finish (or time out, `session_timeout`) first. The time is fixed when the
   profile is made: a new `lifetime_hours` applies to new profiles. With the
   demo switched off, the server still deletes the remaining ones when they
@@ -62,7 +100,8 @@ sign-in page links to it, and so does the console's **Test eSIM** button.
 * **Looking at it:** the console shows the main database only. The CLI works
   on the demo database with `--db`:
   `freersp -c config.toml --db /var/lib/rsp-server/demo/demo.db profile list`.
-  A visitor's ICCID never collides with yours (another database).
+  A visitor's ICCID never collides with yours (another database), but for
+  notifications on the SM-DP+'s address (above).
   Everything in it is the demo's: a profile you import there is deleted
   after the lifetime too. The page reaches only the activation codes it
   issued (one profile each).
@@ -76,8 +115,10 @@ and **Sign in**. Like the portal, the page stores visitors' Ki and OPc
 encrypted (`storage.master_key_file`; the demo database has a data key of
 its own, wrapped by the same master key).
 
-Its activation codes need an SM-DP+ address of their own: another host name
-for this server (`demo.smdp.example.com`), or another port.
+Its activation codes use the SM-DP+'s address: no other name, listener or
+certificate is needed. To give them one of their own (with several servers),
+set `demo.smdp_address` to another host name for this server
+(`demo.smdp.example.com`) or another port.
 
 ```sh
 freersp gen-master-key --out /etc/rsp-server/master.key
@@ -96,8 +137,9 @@ registration = "invite"          # or approval / open
 
 [demo]
 enabled = true
-smdp_address = "demo.smdp.example.com"   # in demo activation codes
-listen = "127.0.0.1:8085"        # its ES9+ (TLS as [es9p]); = es9p.listen: that listener, by host name
+# smdp_address = "demo.smdp.example.com" # in demo codes; default: smdp_address
+# listen = "127.0.0.1:8085"       # with an address of its own: its ES9+ (TLS as
+#                                 # [es9p]); = es9p.listen: that listener, by host name
 # dir = "/var/lib/rsp-server/demo"   # its database (default: demo/ next to db_path)
 templates = ["TS.48"]            # the platform's templates; the first is the default
 lifetime_hours = 24
@@ -115,8 +157,8 @@ limits are per visitor address, read like the portal's: from
 `$proxy_add_x_forwarded_for`) from the right, skipping
 `portal.trusted_proxies` (behind several proxies, list them all).
 
-The demo's ES9+ must be reachable under `demo.smdp_address`: behind nginx,
-a server block for that name like the SM-DP+'s (`deploy/nginx-rsp-server.conf`)
+With an address of its own, the demo's ES9+ must be reachable under it:
+behind nginx, a server block for that name like the SM-DP+'s (`deploy/nginx-rsp-server.conf`)
 with `proxy_pass http://127.0.0.1:8085`; or with built-in TLS (`es9p.tls`),
 on its own port, or on the ES9+ port by host name (`listen` = `es9p.listen`;
 the SM-DP+'s certificate is presented, which lpac does not check).
@@ -135,7 +177,7 @@ D=https://portal.example.com
 curl -s $D/demo/config
 # all random (or give "template", "iccid", "imsi", "ki", "opc")
 curl -s -H 'X-RSP-Demo: 1' -H 'Content-Type: application/json' --data '{}' $D/demo/profiles
-lpac profile download -a 'LPA:1$demo.smdp.example.com$<matching id>'
+lpac profile download -a 'LPA:1$smdp.example.com$<matching id>'
 lpac notification process -a -r      # the installation result, for the page
 # its state and download attempts; delete it
 curl -s -H 'X-RSP-Demo: 1' -H 'Content-Type: application/json' --data '{"code":"LPA:1$..."}' $D/demo/status

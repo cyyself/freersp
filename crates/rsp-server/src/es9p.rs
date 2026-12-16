@@ -27,7 +27,7 @@ use rsp_crypto::bpp::{self, BppInput, Segmentation};
 use rsp_crypto::cert::{eid_in_eum_range, verify_euicc_chain, Certificate, EuiccChainError};
 use rsp_crypto::ecka::EphemeralKey;
 use rsp_crypto::sig;
-use crate::sql::params;
+use crate::sql::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -45,6 +45,11 @@ pub struct AppState {
     pub notif_limiter: Arc<FailureLimiter>,
     /// getBoundProfilePackage and cancelSession requests per IP.
     pub bpp_limiter: Arc<FailureLimiter>,
+    /// The test eSIM page's ES9+ (on the demo database) when its activation
+    /// codes name this SM-DP+'s own address: see [`route`].
+    pub demo: Option<Arc<AppState>>,
+    /// Locks by transaction ID (striped), with `demo`: see [`AppState::transaction_lock`].
+    transaction_locks: Arc<Vec<std::sync::Mutex<()>>>,
 }
 
 impl AppState {
@@ -58,7 +63,23 @@ impl AppState {
             cfg,
             db,
             pki,
+            demo: None,
+            transaction_locks: Arc::new((0..64).map(|_| std::sync::Mutex::new(())).collect()),
         }
+    }
+
+    /// With the test eSIM page on this address, the requests of one
+    /// transaction are routed, handled and logged one at a time (on this
+    /// server: the page has one), so that none goes to the database its
+    /// session has just left.
+    fn transaction_lock(&self, function: &str, body: &Value) -> Option<std::sync::MutexGuard<'_, ()>> {
+        use std::hash::{Hash, Hasher};
+        self.demo.as_ref()?;
+        let tid = transaction_of(function, body)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        tid.hash(&mut h);
+        let lock = &self.transaction_locks[(h.finish() % self.transaction_locks.len() as u64) as usize];
+        Some(lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 }
 
@@ -180,9 +201,11 @@ async fn es9_entry(State(st): State<Arc<AppState>>, function: &'static str, req:
     let st2 = st.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut log = ReqLog { ua, ..ReqLog::default() };
-        let r = handle(&st2, function, &value, ip, &mut log);
+        let _one_at_a_time = st2.transaction_lock(function, &value);
+        // (logged where it was handled: this SM-DP+'s database, or the test eSIM page's)
+        let (to, r) = handle(&st2, function, &value, ip, &mut log);
         let name = if log.smds { format!("es11.{function}") } else { function.to_string() };
-        record_request(&st2.db, &name, ip, &log, r.as_ref().map(|_| ()), started);
+        record_request(&to.db, &name, ip, &log, r.as_ref().map(|_| ()), started);
         r
     })
     .await;
@@ -280,62 +303,309 @@ fn too_many() -> ApiError {
     ApiError::new("8.8", "3.8", "Refused: too many requests")
 }
 
-/// Dispatch one ES9+ function (blocking: DB + crypto).
-pub fn handle(st: &AppState, function: &str, body: &Value, ip: IpAddr, log: &mut ReqLog) -> Out {
+/// Dispatch one ES9+ function (blocking: DB + crypto).  Returns the
+/// instance that handled it, whose database logs it: this one, or the test
+/// eSIM page's ([`route`], after this instance's rate limits).
+pub fn handle(st: &Arc<AppState>, function: &str, body: &Value, ip: IpAddr, log: &mut ReqLog) -> (Arc<AppState>, Out) {
     // the built-in SM-DS answers ES11 on the same paths (told apart by the
     // address the eUICC authenticates, and then by the transaction)
     if crate::smds::claims(st, function, body) {
-        return crate::smds::handle(st, function, body, ip, log);
+        return (st.clone(), crate::smds::handle(st, function, body, ip, log));
     }
+    let routed = || route(st, function, body).map(|(to, _)| to);
     match function {
         "initiateAuthentication" => {
             if st.init_limiter.try_acquire(ip).is_none() {
                 tracing::warn!(%ip, "initiateAuthentication refused: rate limit");
-                return Err(too_many());
+                return (st.clone(), Err(too_many()));
             }
-            initiate_authentication(st, body, ip, log)
+            (st.clone(), initiate_authentication(st, body, ip, log))
         }
         "authenticateClient" => {
             // reserve a failure slot up front so parallel guesses can't exceed the budget
             let Some(slot) = st.limiter.try_acquire(ip) else {
                 tracing::warn!(%ip, "authenticateClient refused: too many failures from this address");
-                return Err(ApiError::matching_id_refused());
+                return (st.clone(), Err(ApiError::matching_id_refused()));
             };
-            let r = authenticate_client(st, body, ip, log);
+            let (to, r) = match routed() {
+                Ok(to) => {
+                    let r = authenticate_client(&to, body, ip, log);
+                    (to, r)
+                }
+                Err(e) => (st.clone(), Err(e)),
+            };
             if r.is_ok() {
                 st.limiter.refund(ip, slot);
             }
-            r
+            (to, r)
         }
         "getBoundProfilePackage" => {
             if st.bpp_limiter.try_acquire(ip).is_none() {
                 tracing::warn!(%ip, "getBoundProfilePackage refused: rate limit");
-                return Err(too_many());
+                return (st.clone(), Err(too_many()));
             }
-            let r = get_bound_profile_package(st, body, log);
+            let to = match routed() {
+                Ok(to) => to,
+                Err(e) => return (st.clone(), Err(e)),
+            };
+            let r = get_bound_profile_package(&to, body, log);
             if let Err(e) = &r {
                 // a wrong confirmation code has its own cc-mismatch event
                 if !(e.subject_code == "8.2.7" && e.reason_code == "3.8") {
-                    record_refusal(st, "getBoundProfilePackage", ip, log, e);
+                    record_refusal(&to, "getBoundProfilePackage", ip, log, e);
                 }
             }
-            r
+            (to, r)
         }
         "handleNotification" => {
             if st.notif_limiter.try_acquire(ip).is_none() {
                 tracing::warn!(%ip, "handleNotification refused: rate limit");
-                return Err(too_many());
+                return (st.clone(), Err(too_many()));
             }
-            handle_notification(st, body, ip, log)
+            match route(st, function, body) {
+                Ok((to, r)) => {
+                    let out = handle_notification(&to, body, ip, log, &r);
+                    (to, out)
+                }
+                Err(e) => (st.clone(), Err(e)),
+            }
         }
         "cancelSession" => {
             if st.bpp_limiter.try_acquire(ip).is_none() {
-                return Err(too_many());
+                return (st.clone(), Err(too_many()));
             }
-            cancel_session(st, body, log)
+            match routed() {
+                Ok(to) => {
+                    let r = cancel_session(&to, body, log);
+                    (to, r)
+                }
+                Err(e) => (st.clone(), Err(e)),
+            }
         }
-        _ => Err(ApiError::new("1.3.1", "2.1", "Unknown function")),
+        _ => (st.clone(), Err(ApiError::new("1.3.1", "2.1", "Unknown function"))),
     }
+}
+
+// ------------------------------------- test eSIM codes on this address
+
+/// An initiateAuthentication is logged within this many seconds of its
+/// session's start (and the clock may step back a little): its log is
+/// found through the time index, from 60 seconds before.
+pub(crate) const INITIATION_LOG_WINDOW: i64 = 300;
+
+/// Which ES9+ handles a request when the test eSIM page's activation codes
+/// name this SM-DP+'s own address ([`AppState::demo`]), and whether a
+/// notification is ambiguous (recorded here, applied to neither database).
+///
+/// initiateAuthentication carries no matching ID, so every download starts
+/// here.  At authenticateClient, the session moves to the demo database
+/// ([`hand_over`]) when the matching ID names a demo code (and none of this
+/// database's) and the response is signed over the session.  Its other
+/// requests (getBoundProfilePackage, cancelSession, the installation
+/// result) follow the transaction; the demo database keeps the transaction
+/// IDs of the sessions of deleted profiles for a day.  Other notifications
+/// go by what each database knows of the ICCID on that eUICC
+/// ([`notification_route`]).
+///
+/// Requests are routed after this instance's rate limits (the demo's own
+/// are for its own address), and those of one transaction one at a time
+/// ([`AppState::transaction_lock`]).  The handler then checks everything as
+/// usual.  A database that cannot be asked makes the request fail (to be
+/// retried), not go to the other one.
+fn route(st: &Arc<AppState>, function: &str, body: &Value) -> std::result::Result<(Arc<AppState>, Routed), ApiError> {
+    let here = |to_demo: bool| Routed { to_demo, ..Routed::default() };
+    let Some(demo) = &st.demo else { return Ok((st.clone(), Routed::default())) };
+    let decide = || -> anyhow::Result<Routed> {
+        let follows = |tid: &str| -> anyhow::Result<bool> { Ok(!has_session(st, tid)? && has_session(demo, tid)?) };
+        Ok(match function {
+            "authenticateClient" => match tid_field(body) {
+                Ok(tid) if has_session(st, &tid)? => here(hand_over(st, demo, &tid, body)?),
+                Ok(tid) => here(has_session(demo, &tid)?),
+                Err(_) => here(false),
+            },
+            "getBoundProfilePackage" | "cancelSession" => match tid_field(body) {
+                Ok(tid) => here(follows(&tid)?),
+                Err(_) => here(false),
+            },
+            "handleNotification" => {
+                let Ok(raw) = b64_field(body, "pendingNotification") else { return Ok(here(false)) };
+                match rsp_asn1::PendingNotification::decode(&raw) {
+                    Ok(rsp_asn1::PendingNotification::ProfileInstallationResult(pir)) => here(follows(&hex::encode_upper(&pir.data.transaction_id))?),
+                    Ok(rsp_asn1::PendingNotification::Other(o)) => notification_route(st, demo, &o)?,
+                    Err(_) => here(false),
+                }
+            }
+            _ => here(false),
+        })
+    };
+    match decide() {
+        Ok(r) => Ok((if r.to_demo { demo.clone() } else { st.clone() }, r)),
+        Err(e) => {
+            tracing::warn!(function, "ES9+ {function}: which database? {e:#}");
+            Err(ApiError::internal())
+        }
+    }
+}
+
+/// Where [`route`] sends a request.
+#[derive(Default)]
+struct Routed {
+    /// to the demo's instance
+    to_demo: bool,
+    /// a notification that both databases hold copies for: recorded, applied to neither
+    ambiguous: bool,
+    /// the other database's sequence watermark for the notification's
+    /// (EID, ICCID): what is not newer is stale here too
+    other_watermark: Option<i64>,
+}
+
+/// The transaction a request belongs to, when the test eSIM page shares
+/// this address: its requests are handled one at a time, so that none
+/// is routed to a database the session has just left.
+fn transaction_of(function: &str, body: &Value) -> Option<String> {
+    match function {
+        "authenticateClient" | "getBoundProfilePackage" | "cancelSession" => tid_field(body).ok(),
+        "handleNotification" => match rsp_asn1::PendingNotification::decode(&b64_field(body, "pendingNotification").ok()?) {
+            Ok(rsp_asn1::PendingNotification::ProfileInstallationResult(pir)) => Some(hex::encode_upper(&pir.data.transaction_id)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn has_session(st: &AppState, tid: &str) -> anyhow::Result<bool> {
+    st.db.with(|c| Ok(c.query_row("SELECT 1 FROM sessions WHERE transaction_id=?1", [tid], |_| Ok(())).optional()?.is_some()))
+}
+
+/// Move a session of this database to the demo database when the matching
+/// ID names one of the demo's codes and none of this database's (which come
+/// first), and the response is signed by an eUICC over this session (its
+/// transaction ID, challenge and address: [`verify_client`]).
+fn hand_over(st: &AppState, demo: &AppState, tid: &str, body: &Value) -> anyhow::Result<bool> {
+    let Ok(der) = b64_field(body, "authenticateServerResponse") else { return Ok(false) };
+    let Ok(rsp_asn1::AuthenticateServerResponse::Ok(ok)) = rsp_asn1::AuthenticateServerResponse::decode(&der) else { return Ok(false) };
+    let Some(mid) = ok.euicc_signed1.ctx_params1.matching_id.as_deref().filter(|m| util::is_valid_matching_id(m)) else { return Ok(false) };
+    if st.db.with(|c| db::get_order_by_mid(c, mid))?.is_some() {
+        return Ok(false);
+    }
+    let Some(order) = demo.db.with(|c| db::get_order_by_mid(c, mid))? else { return Ok(false) };
+    let Some(s) = st.db.with(|c| db::get_session(c, tid))? else { return Ok(false) };
+    if !is_live(st, &s, &[ss::INITIATED]) {
+        return Ok(false);
+    }
+    // a response refused here is refused by this database's handler too
+    // (the same checks), and the session stays
+    let verified = verify_client(st, tid, &s.ci_pkid, &s.server_challenge, &ok, &st.cfg.smdp_address, ApiError::internal(), &mut ReqLog::default());
+    if verified.is_err() {
+        return Ok(false);
+    }
+    move_session(st, demo, &s, &order, &util::mid_hash(mid))
+}
+
+/// Move a session that is still `initiated`, with the request log of its
+/// initiateAuthentication, from `from` to `to`, bound to `to`'s `order`
+/// (whose deletion then waits for the download).  Copied first, then taken
+/// out of `from` (conditionally, in one transaction): never lost, and in use
+/// in one database only (requests go to `from` while it has the session).
+/// A copy left by a crash in between is the same session, used if the move
+/// is tried again, or expires.  Returns whether `to` has it now.
+fn move_session(from: &AppState, to: &AppState, s: &db::Session, order: &db::Order, mid_hash: &str) -> anyhow::Result<bool> {
+    let tid = s.transaction_id.as_str();
+    let window = || params![s.created_at - 60, s.created_at + INITIATION_LOG_WINDOW, tid];
+    let reqs = from.db.with(|c| {
+        let mut q = c.prepare(&format!("SELECT {} FROM es9p_requests WHERE at BETWEEN ?1 AND ?2 AND transaction_id=?3 ORDER BY id", db::ES9_REQUEST_COLS))?;
+        Ok(q.query_map(window(), db::Es9Request::from_row)?.collect::<crate::sql::Result<Vec<_>>>()?)
+    })?;
+    to.db.tx(|tx| -> anyhow::Result<()> {
+        // (a copy left by an interrupted move: its log is copied again)
+        match tx.query_row("SELECT state FROM sessions WHERE transaction_id=?1", [tid], |r| r.get::<_, String>(0)).optional()? {
+            Some(state) if state == ss::INITIATED => {
+                tx.execute("DELETE FROM es9p_requests WHERE at BETWEEN ?1 AND ?2 AND transaction_id=?3", window())?;
+            }
+            Some(_) => return Ok(()),
+            None => {
+                tx.execute(
+                    "INSERT INTO sessions(transaction_id, state, remote_addr, credential, ci_pkid, server_challenge, created_at, updated_at, error, user_agent, order_id, tenant_id, matching_id_hash)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                    params![tid, ss::INITIATED, s.remote_addr, s.credential, s.ci_pkid, s.server_challenge, s.created_at, s.updated_at, s.error, s.user_agent, order.id, order.tenant_id, mid_hash],
+                )?;
+            }
+        }
+        // the order's (deleted with it); no profile id: it would be another database's
+        for r in &reqs {
+            tx.execute(
+                "INSERT INTO es9p_requests(at, function, remote_addr, transaction_id, eid, matching_id_hash, result, message, duration_ms, user_agent, order_id, tenant_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![r.at, r.function, r.remote_addr, r.transaction_id, r.eid, mid_hash, r.result, r.message, r.duration_ms, r.user_agent, order.id, order.tenant_id],
+            )?;
+        }
+        Ok(())
+    })?;
+    let taken = from.db.tx(|tx| -> anyhow::Result<bool> {
+        if tx.execute("DELETE FROM sessions WHERE transaction_id=?1 AND state=?2", params![tid, ss::INITIATED])? != 1 {
+            return Ok(false);
+        }
+        for r in &reqs {
+            tx.execute("DELETE FROM es9p_requests WHERE id=?1", [r.id])?;
+        }
+        Ok(true)
+    })?;
+    if taken {
+        tracing::info!(tid, "download handed over to the test eSIM page's database");
+        return Ok(true);
+    }
+    // not taken here: it changed state here (it stays: the copy, unused,
+    // goes), or it was moved by an earlier attempt (it is the demo's)
+    if has_session(from, tid)? {
+        to.db.tx(|tx| -> anyhow::Result<()> {
+            if tx.execute("DELETE FROM sessions WHERE transaction_id=?1 AND state=?2", params![tid, ss::INITIATED])? == 1 {
+                tx.execute("DELETE FROM es9p_requests WHERE at BETWEEN ?1 AND ?2 AND transaction_id=?3", window())?;
+            }
+            Ok(())
+        })?;
+        return Ok(false);
+    }
+    has_session(to, tid)
+}
+
+/// Where a notification other than an installation result goes: the
+/// database that knows its ICCID on that eUICC better ([`knows`]), this one
+/// when both know it as well.  As with two copies in one database
+/// (`inventory::notification_profile`), it is ambiguous (applied to
+/// neither) when both databases delivered a copy to that eUICC, or when the
+/// one delivered copy is unconfirmed and the other database has a history
+/// there: the eUICC's signature names the card, not the copy.
+fn notification_route(st: &AppState, demo: &AppState, o: &rsp_asn1::OtherSignedNotification) -> anyhow::Result<Routed> {
+    let Ok(Some(iccid)) = notification_iccid(&o.tbs) else { return Ok(Routed::default()) };
+    let eid = Certificate::from_der(&o.euicc_certificate).ok().and_then(|c| c.subject_serial_number).map(|e| e.to_ascii_uppercase());
+    let Some(eid) = eid.filter(|e| bcd::is_valid_eid(e)) else { return Ok(Routed::default()) };
+    let (m, d) = (knows(st, &iccid, &eid)?, knows(demo, &iccid, &eid)?);
+    let ambiguous = (m >= 3 && d >= 3) || (m.max(d) == 3 && m.min(d) >= 1);
+    let to_demo = !ambiguous && d > m;
+    let other = if to_demo { st } else { demo };
+    let other_watermark = other.db.with(|c| inventory::pair_watermark(c, &eid, &iccid))?;
+    Ok(Routed { to_demo, ambiguous, other_watermark })
+}
+
+/// What a database knows of an ICCID on an eUICC: 4, a copy installed
+/// there; 3, a copy delivered to it, not confirmed (downloaded, or retired
+/// with its binding); 2, a copy reserved for it; 1, only its history (a
+/// failed copy, or the sequence numbers applied, which outlive a deletion);
+/// 0, nothing.
+fn knows(st: &AppState, iccid: &str, eid: &str) -> anyhow::Result<u8> {
+    let list = |states: &[&str]| states.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(",");
+    let tiers = [(4, list(state::ON_EUICC)), (3, list(&[state::DOWNLOADED, state::RETIRED])), (2, list(&[state::RESERVED]))];
+    st.db.with(|c| {
+        let copy = |cond: &str| -> anyhow::Result<bool> {
+            Ok(c.query_row(&format!("SELECT 1 FROM profiles WHERE iccid=?1 AND eid=?2{cond} LIMIT 1"), params![iccid, eid], |_| Ok(())).optional()?.is_some())
+        };
+        for (tier, states) in &tiers {
+            if copy(&format!(" AND state IN ({states})"))? {
+                return Ok(*tier);
+            }
+        }
+        Ok(u8::from(copy("")? || c.query_row("SELECT 1 FROM notification_seq WHERE eid=?1 AND iccid=?2", params![eid, iccid], |_| Ok(())).optional()?.is_some()))
+    })
 }
 
 // ----------------------------------------------------------------- helpers
@@ -857,12 +1127,13 @@ fn cred_dppb(st: &AppState, session: &db::Session) -> std::result::Result<rsp_cr
 
 // ------------------------------------------------------ handleNotification
 
-fn handle_notification(st: &AppState, body: &Value, ip: IpAddr, log: &mut ReqLog) -> Out {
+/// `routed`: what the other database knows ([`notification_route`]).
+fn handle_notification(st: &AppState, body: &Value, ip: IpAddr, log: &mut ReqLog, routed: &Routed) -> Out {
     let raw = b64_field(body, "pendingNotification")?;
     let pn = rsp_asn1::PendingNotification::decode(&raw).map_err(|_| ApiError::invalid_param("pendingNotification"))?;
     match pn {
         rsp_asn1::PendingNotification::ProfileInstallationResult(pir) => handle_pir(st, &raw, &pir, ip, log),
-        rsp_asn1::PendingNotification::Other(o) => handle_other(st, &raw, &o, ip, log),
+        rsp_asn1::PendingNotification::Other(o) => handle_other(st, &raw, &o, ip, log, routed),
     }?;
     // SGP.22 §6.3: 204 No Content, even when nothing matched
     Ok(None)
@@ -951,7 +1222,8 @@ fn handle_pir(st: &AppState, raw: &[u8], pir: &rsp_asn1::ProfileInstallationResu
             false
         }
     };
-    if session.is_some() && !sig_ok {
+    // (a session that never authenticated has nothing to check it with)
+    if session.as_ref().is_some_and(|s| s.euicc_cert.is_some()) && !sig_ok {
         flags.push("bad_signature".into());
     }
     // only a verified PIR is attributed to the session's order and tenant
@@ -1019,7 +1291,7 @@ fn handle_pir(st: &AppState, raw: &[u8], pir: &rsp_asn1::ProfileInstallationResu
     Ok(())
 }
 
-fn handle_other(st: &AppState, raw: &[u8], o: &rsp_asn1::OtherSignedNotification, ip: IpAddr, log: &mut ReqLog) -> std::result::Result<(), ApiError> {
+fn handle_other(st: &AppState, raw: &[u8], o: &rsp_asn1::OtherSignedNotification, ip: IpAddr, log: &mut ReqLog, routed: &Routed) -> std::result::Result<(), ApiError> {
     let mut flags = Vec::new();
     let euicc = Certificate::from_der(&o.euicc_certificate).ok();
     let eum = Certificate::from_der(&o.eum_certificate).ok();
@@ -1081,6 +1353,7 @@ fn handle_other(st: &AppState, raw: &[u8], o: &rsp_asn1::OtherSignedNotification
             return Ok(());
         }
         let target = match &iccid {
+            Some(_) if routed.ambiguous => inventory::NotificationTarget { profile: None, bound: false, ambiguous: true },
             Some(i) => inventory::notification_profile(tx, i, eid.as_deref())?,
             None => inventory::NotificationTarget::default(),
         };
@@ -1094,7 +1367,8 @@ fn handle_other(st: &AppState, raw: &[u8], o: &rsp_asn1::OtherSignedNotification
         // older than what was applied for this ICCID on this eUICC (under any
         // binding): it may belong to an earlier binding, maybe another tenant's
         let pair_stale = match (&eid, &iccid) {
-            (Some(e), Some(i)) if sig_ok => inventory::pair_watermark(tx, e, i)?.map(|w| seq <= w).unwrap_or(false),
+            // (and the other database's, with the test eSIM page on this address)
+            (Some(e), Some(i)) if sig_ok => inventory::pair_watermark(tx, e, i)?.max(routed.other_watermark).map(|w| seq <= w).unwrap_or(false),
             _ => false,
         };
         // a copy whose installation is not confirmed yet, on an eUICC with an
@@ -1189,13 +1463,16 @@ fn cancel_session(st: &AppState, body: &Value, log: &mut ReqLog) -> Out {
     }
     let Some(cert) = session.euicc_cert.as_deref() else {
         // not authenticated yet: nothing reserved, nothing to verify the signature with
-        st.db.with(|c| {
-            c.execute(
+        let n = st.db.with(|c| {
+            Ok(c.execute(
                 "UPDATE sessions SET state=?1, error='cancelled before authentication', updated_at=?2 WHERE transaction_id=?3 AND state=?4",
                 params![ss::CANCELLED, now(), tid, ss::INITIATED],
-            )?;
-            Ok(())
+            )?)
         })?;
+        // (authenticated, or handed over, meanwhile: not cancelled)
+        if n != 1 {
+            return Err(ApiError::unknown_transaction());
+        }
         return Ok(Some(out));
     };
     let euicc = Certificate::from_der(cert).map_err(|_| ApiError::internal())?;

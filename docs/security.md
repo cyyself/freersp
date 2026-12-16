@@ -9,10 +9,10 @@ one; the system's resolver, which may use UDP, for its name).
 
 | Listener | Default | When | Serves |
 |---|---|---|---|
-| `es9p.listen` | `127.0.0.1:8080` | always | ES9+ for LPAs, plus ES11 when `[smds] enabled`, and the portal when `portal.listen` is the same address (told apart by host name). Plain HTTP behind a TLS proxy, or built-in TLS with `es9p.tls`. |
+| `es9p.listen` | `127.0.0.1:8080` | always | ES9+ for LPAs, plus ES11 when `[smds] enabled`, the test eSIM page's codes when they name the SM-DP+'s address (by default; handed over to its database) or `demo.listen` is the same address, and the portal when `portal.listen` is the same address (told apart by host name). Plain HTTP behind a TLS proxy, or built-in TLS with `es9p.tls`. |
 | `admin.listen` | `127.0.0.1:8081` | with an admin token (none: skipped with a warning; shorter than 16 characters: refused), unless `admin.enabled = false` | Admin API with a bearer token, and the web console with `admin.web_ui`. A non-loopback address needs TLS and `admin.allowed_clients`. |
 | `portal.listen` | `127.0.0.1:8082` | only with `[portal] enabled`, unless it is the ES9+ address | Multi-tenant portal and tenant API, and with `[demo] enabled` the test eSIM page's API (no accounts). A non-loopback address needs TLS. |
-| `demo.listen` | `127.0.0.1:8085` | only with `[demo] enabled`, unless it is the ES9+ address | ES9+ for the test eSIM page's activation codes (`demo.smdp_address`), on the demo database. TLS as `[es9p]`. |
+| `demo.listen` | `127.0.0.1:8085` | only with `[demo] enabled` and a `demo.smdp_address` of its own, unless it is the ES9+ address | ES9+ for the test eSIM page's activation codes (`demo.smdp_address`), on the demo database. TLS as `[es9p]`. |
 
 The server makes **no outbound connections** other than to its database
 server with `db_url` (PostgreSQL or MySQL; to another host over TLS with the

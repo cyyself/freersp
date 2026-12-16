@@ -4,11 +4,15 @@
 //! random ones, and downloads it with the activation code.
 //!
 //! The page has a database of its own, `demo.db` in `demo.dir`: every demo
-//! profile, activation code, session, notification and log is there, never
-//! in the main database (which only lends its templates).  Its activation
-//! codes name an SM-DP+ address of their own (`demo.smdp_address`), served
-//! by a second ES9+ instance on that database: on its own listener, or on
-//! the main one by host name.  Profiles are deleted, with their codes and
+//! profile, activation code, session, notification and log is there, not
+//! in the main database (which lends its templates, and starts the
+//! downloads on its address).  A second ES9+
+//! instance on that database serves its activation codes.  They name the
+//! SM-DP+'s own address by default: the main ES9+ starts each download and
+//! hands it over once the matching ID names a demo code (see
+//! [`crate::es9p::AppState::demo`]).  Or they name an address of their own
+//! (`demo.smdp_address`), on its own listener or on the main one by host
+//! name.  Profiles are deleted, with their codes and
 //! records, when the code expires (`demo.lifetime_hours` after it was made).
 //!
 //! The API, on the portal's address:
@@ -113,16 +117,23 @@ impl DemoState {
         &self.demo_db
     }
 
-    /// The ES9+ server of demo activation codes: the demo database, under
-    /// `demo.smdp_address` (no SM-DS, no default SM-DP+ lookup).
-    pub fn es9p(&self, pki: Arc<crate::pki::ServerPki>) -> Router {
+    /// The ES9+ of demo activation codes: the demo database, under their
+    /// SM-DP+ address (no SM-DS, no default SM-DP+ lookup).  On the
+    /// SM-DP+'s own address, the main ES9+ hands downloads over to it
+    /// ([`crate::es9p::AppState::demo`]).
+    pub fn es9p_state(&self, pki: Arc<crate::pki::ServerPki>) -> Arc<crate::es9p::AppState> {
         let mut cfg = (*self.cfg).clone();
-        cfg.smdp_address = self.cfg.demo.smdp_address.clone();
+        cfg.smdp_address = self.cfg.demo_smdp_address().to_string();
         cfg.default_smdp_lookup = false;
         cfg.smds.enabled = false;
         cfg.portal.enabled = false;
         cfg.demo.enabled = false;
-        crate::es9p::router(Arc::new(crate::es9p::AppState::new(Arc::new(cfg), self.demo_db.clone(), pki)))
+        Arc::new(crate::es9p::AppState::new(Arc::new(cfg), self.demo_db.clone(), pki))
+    }
+
+    /// [`DemoState::es9p_state`] as a router, for a demo address of its own.
+    pub fn es9p(&self, pki: Arc<crate::pki::ServerPki>) -> Router {
+        crate::es9p::router(self.es9p_state(pki))
     }
 
     fn ip(&self, req: &Request) -> IpAddr {
@@ -343,7 +354,7 @@ async fn config(State(ds): DS) -> PR<Json<Value>> {
     .await?;
     let d = &ds.cfg.demo;
     Ok(Json(json!({
-        "smdp_address": ds.cfg.demo.smdp_address,
+        "smdp_address": ds.cfg.demo_smdp_address(),
         "lifetime_hours": d.lifetime_hours,
         "per_address_per_hour": d.per_address_per_hour,
         "templates": list,
@@ -560,8 +571,8 @@ async fn make_profile(ds: &Arc<DemoState>, ip: IpAddr, b: MakeBody) -> PR<Value>
             cx: ImportCtx { tenant_id, actor: ACTOR, policy: None },
             follow_template: false,
             default_spn: &cfg.default_spn,
-            // the demo's own SM-DP+ address (its ES9+ serves the demo database)
-            smdp_address: &d.smdp_address,
+            // the SM-DP+ address of demo codes (an ES9+ on the demo database)
+            smdp_address: cfg.demo_smdp_address(),
             order_cap: None,
         };
         let fields: Vec<(String, Zeroizing<String>)> = vec![
@@ -594,7 +605,7 @@ async fn make_profile(ds: &Arc<DemoState>, ip: IpAddr, b: MakeBody) -> PR<Value>
     })?;
     let ac = report["activation_code"].as_str().unwrap_or_default().to_string();
     tracing::info!(%ip, iccid = %iccid, generated = ?generated, "demo profile made");
-    let mut out = code_json(&ds.cfg.demo.smdp_address, &ac);
+    let mut out = code_json(ds.cfg.demo_smdp_address(), &ac);
     out["template"] = json!(template);
     out["iccid"] = json!(iccid);
     out["imsi"] = json!(imsi);
@@ -673,7 +684,7 @@ async fn status(State(ds): DS, req: Request) -> PR<Json<Value>> {
     require_header(req.headers())?;
     let ip = ds.ip(&req);
     let b: CodeBody = body(req, "code (the activation code)").await?;
-    let addr = ds.cfg.demo.smdp_address.clone();
+    let addr = ds.cfg.demo_smdp_address().to_string();
     let out = with_issued(&ds, ip, &b.code, move |db, tenant_id, mid| {
         // one look at the database: the code, its profile and its requests
         db.with(|c| {
@@ -756,6 +767,29 @@ fn download_in_progress(c: &Connection, profile_id: i64, delivered_ok: bool) -> 
     Ok(n > 0)
 }
 
+/// The initiateAuthentication logs of some sessions (`... WHERE s.<column> = ...`),
+/// which name no order.  Through the time index, in the window around each
+/// session's start (`es9p::INITIATION_LOG_WINDOW`).
+fn session_requests(cond: &str) -> String {
+    format!(
+        "DELETE FROM es9p_requests WHERE id IN (SELECT r.id FROM sessions s JOIN es9p_requests r ON r.at BETWEEN s.created_at - 60 AND s.created_at + {} AND r.transaction_id = s.transaction_id WHERE {cond})",
+        crate::es9p::INITIATION_LOG_WINDOW
+    )
+}
+
+/// What is kept of the sessions of a deleted demo profile: their transaction
+/// IDs and times, nothing about the device, so that a late installation
+/// result still comes to the demo database when the codes name the
+/// SM-DP+'s address.  Pruned a day later, as sessions that never
+/// authenticated (`?1` the time; then the condition's parameters).
+fn scrub_sessions(cond: &str) -> String {
+    format!(
+        "UPDATE sessions SET state='cancelled', error='deleted with its demo profile', updated_at=?1, order_id=NULL, profile_id=NULL, tenant_id=NULL, eid=NULL,
+            remote_addr=NULL, user_agent=NULL, matching_id_hash=NULL, euicc_cert=NULL, eum_cert=NULL, profile_metadata=NULL, smdp_signature2=NULL,
+            euicc_otpk=NULL, smdp_ot_sk=NULL, binding_gen=NULL WHERE {cond}"
+    )
+}
+
 /// Delete a demo activation code and every record of it, unless it still
 /// holds another profile.
 fn remove_order(tx: &Connection, tenant_id: i64, oid: i64) -> Result<()> {
@@ -767,7 +801,8 @@ fn remove_order(tx: &Connection, tenant_id: i64, oid: i64) -> Result<()> {
     // (each through an index: a session of a demo order is its tenant's)
     tx.execute("DELETE FROM smds_events WHERE order_id=?1", [oid])?;
     tx.execute("DELETE FROM es9p_requests WHERE order_id=?1", [oid])?;
-    tx.execute("DELETE FROM sessions WHERE tenant_id=?1 AND order_id=?2", params![tenant_id, oid])?;
+    tx.execute(&session_requests("s.tenant_id=?1 AND s.order_id=?2"), params![tenant_id, oid])?;
+    tx.execute(&scrub_sessions("tenant_id=?2 AND order_id=?3"), params![now(), tenant_id, oid])?;
     tx.execute("DELETE FROM events WHERE order_id=?1", [oid])?;
     tx.execute("UPDATE profiles SET order_id=NULL WHERE order_id=?1", [oid])?;
     tx.execute("DELETE FROM orders WHERE id=?1 AND tenant_id=?2", params![oid, tenant_id])?;
@@ -775,8 +810,9 @@ fn remove_order(tx: &Connection, tenant_id: i64, oid: i64) -> Result<()> {
 }
 
 /// Delete a demo profile, its activation codes (unless they hold other
-/// profiles) and every record of them: sessions, requests, notifications,
-/// deliveries, audit entries.  Deleting a bound profile leaves its
+/// profiles) and every record of them: requests, notifications, deliveries,
+/// audit entries, and its sessions but for their transaction IDs and times
+/// ([`scrub_sessions`]).  Deleting a bound profile leaves its
 /// (EID, ICCID) history marker, so later notifications for it are not
 /// taken for another copy.
 fn remove_profile(tx: &Connection, tenant_id: i64, pid: i64) -> Result<usize> {
@@ -791,7 +827,8 @@ fn remove_profile(tx: &Connection, tenant_id: i64, pid: i64) -> Result<usize> {
     // (each through an index: a request of a demo profile is the demo
     // tenant's, a notification names its ICCID)
     tx.execute("DELETE FROM es9p_requests WHERE tenant_id=?1 AND profile_id=?2", params![tenant_id, pid])?;
-    tx.execute("DELETE FROM sessions WHERE profile_id=?1", [pid])?;
+    tx.execute(&session_requests("s.profile_id=?1"), [pid])?;
+    tx.execute(&scrub_sessions("profile_id=?2"), params![now(), pid])?;
     tx.execute("DELETE FROM events WHERE profile_id=?1", [pid])?;
     tx.execute("DELETE FROM notifications WHERE iccid=?1 AND profile_id=?2", params![iccid, pid])?;
     tx.execute("DELETE FROM deliveries WHERE tenant_id=?1 AND profile_id=?2", params![tenant_id, pid])?;

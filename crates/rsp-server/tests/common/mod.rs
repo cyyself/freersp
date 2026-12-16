@@ -118,6 +118,9 @@ pub struct Options {
     pub certs: Option<PathBuf>,
     /// Enable the test eSIM page (`enabled`, the portal and a master key are set here).
     pub demo: Option<rsp_server::config::DemoConfig>,
+    /// Keep an empty `demo.smdp_address` (the SM-DP+'s own address, the
+    /// default) instead of making it `DEMO_ADDR`.
+    pub demo_on_smdp: bool,
     /// A SQLite file even with `RSP_TEST_DB_URL` (the source of `db copy`).
     pub sqlite: bool,
 }
@@ -150,7 +153,7 @@ fn generated_pki(d: &std::path::Path) -> (Pki, rsp_server::config::PkiConfig) {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { protection: Protection::Ppk, segmentation: SegmentationConfig::Pysim, auth_failures_per_minute: 100, default_smdp_lookup: false, portal: None, smds: false, certs: None, no_mail: false, demo: None, sqlite: false }
+        Options { protection: Protection::Ppk, segmentation: SegmentationConfig::Pysim, auth_failures_per_minute: 100, default_smdp_lookup: false, portal: None, smds: false, certs: None, no_mail: false, demo: None, demo_on_smdp: false, sqlite: false }
     }
 }
 
@@ -200,7 +203,7 @@ impl Harness {
             cfg.storage.master_key_file = Some(key);
         }
         if let Some(d) = o.demo.clone() {
-            let smdp_address = if d.smdp_address.is_empty() { DEMO_ADDR.into() } else { d.smdp_address.clone() };
+            let smdp_address = if d.smdp_address.is_empty() && !o.demo_on_smdp { DEMO_ADDR.into() } else { d.smdp_address.clone() };
             let dir = d.dir.clone().or_else(|| Some(dir.join("demo")));
             cfg.demo = rsp_server::config::DemoConfig { enabled: true, smdp_address, dir, ..d };
         }
@@ -220,13 +223,19 @@ impl Harness {
         let cfg = Arc::new(cfg);
         let db = Arc::new(Db::from_config(&cfg).unwrap());
         let spki = Arc::new(ServerPki::load(&cfg.pki).unwrap());
-        let state = Arc::new(AppState::new(cfg.clone(), db.clone(), spki.clone()));
+        // the test eSIM page, as in `serve`: on the SM-DP+'s own address, the
+        // main ES9+ hands its downloads over
+        let demo = o.demo.map(|_| rsp_server::demo::DemoState::new(cfg.clone(), db.clone()).unwrap());
+        let mut st = AppState::new(cfg.clone(), db.clone(), spki.clone());
+        if let (Some(ds), true) = (&demo, cfg.demo_shares_smdp()) {
+            st.demo = Some(ds.es9p_state(spki.clone()));
+        }
+        let state = Arc::new(st);
         let router = es9p::router(state.clone());
         let app = Arc::new(rsp_server::admin::AdminState { cfg: cfg.clone(), db: db.clone(), pki: spki.clone(), token: ADMIN_TOKEN.into(), started_at: 0, imports: Default::default() });
         let mut portal = rsp_server::portal::router(rsp_server::portal::PortalState::new(app.clone()));
         let admin = rsp_server::admin::router(app);
-        // the test eSIM page's API joins the portal, as in `serve`
-        let demo = o.demo.map(|_| rsp_server::demo::DemoState::new(cfg.clone(), db.clone()).unwrap());
+        // its API joins the portal
         let mut demo_es9 = None;
         if let Some(ds) = &demo {
             portal = portal.merge(rsp_server::demo::router(ds.clone()));

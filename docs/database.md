@@ -174,9 +174,10 @@ How they share it:
   IPv6 /64: with three servers a client can get up to three times the
   limit), the web console's sessions (`freersp-server web`), and the test
   eSIM page: its database is a local SQLite file, so enable `[demo]` on one
-  server only, and send both `demo.smdp_address` and the portal (at least
-  its `/demo/` requests and `/portal/config`, which tells the page whether
-  it is on) to that server.
+  server only, give it an SM-DP+ address of its own (`demo.smdp_address`:
+  on the SM-DP+'s, any server could get a step of its downloads), and send
+  both that address and the portal (at least its `/demo/` requests and
+  `/portal/config`, which tells the page whether it is on) to that server.
 * **Shared** (in the database): account lockouts, wrong confirmation codes
   per order, quotas, and the SM-DS's open events and pushes per hour.
 

@@ -1,7 +1,7 @@
 //! The test eSIM page: anyone makes a test eSIM from a platform template,
 //! with given or random ICCID, IMSI, Ki and OPc, and downloads it from the
-//! page's own SM-DP+ address; everything it makes is in its own database,
-//! and deleted when the activation code expires.
+//! SM-DP+'s address or one of the page's own; everything it makes is in its
+//! own database, and deleted when the activation code expires.
 
 mod common;
 
@@ -10,7 +10,7 @@ use axum::extract::ConnectInfo;
 use axum::http::Request;
 use common::*;
 use http_body_util::BodyExt;
-use rsp_asn1::build;
+use rsp_asn1::{build, tlv};
 use rsp_server::config::DemoConfig;
 use rsp_server::db::{state, Db};
 use rsp_server::tenancy::{self, Scope, DEFAULT_TENANT};
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tower::ServiceExt;
-use veuicc::lpa::DownloadOutcome;
+use veuicc::lpa::{DownloadOutcome, StopAfter};
 
 const KI: &str = "465B5CE8B199B49FAA5F0A2EE238A6BC";
 const OPC: &str = "53C15671C60A4B731C55B4A441C0BDE2";
@@ -218,6 +218,262 @@ async fn a_random_profile_downloads_and_is_deleted_later() {
     let o2 = ddb.with(|c| rsp_server::db::get_order_by_mid(c, r.body["matching_id"].as_str().unwrap())).unwrap().unwrap();
     assert!(p2.id > pid && o2.id > oid, "{} {} / {} {}", p2.id, pid, o2.id, oid);
     assert_eq!(status(&h, r.body["activation_code"].as_str().unwrap()).await.body["attempts"], json!([]));
+}
+
+/// The page's codes on the SM-DP+'s own address (the default: an empty
+/// `demo.smdp_address`).
+fn demo_on_smdp(tag: &str) -> Harness {
+    let h = Harness::with(tag, Options { demo: Some(DemoConfig { templates: vec!["Demo LTE".into()], ..Default::default() }), demo_on_smdp: true, ..Default::default() });
+    let nt = rsp_server::templates::NewTemplate { name: "Demo LTE".into(), settings: Default::default(), shared: false };
+    rsp_server::templates::create(&h.db, DEFAULT_TENANT, &nt, &build::sample_base(), None, 1 << 20, None, "test").unwrap();
+    h
+}
+
+fn session_of(db: &Db, profile_id: i64) -> String {
+    db.with(|c| Ok(c.query_row("SELECT transaction_id FROM sessions WHERE profile_id=?1 ORDER BY created_at DESC LIMIT 1", [profile_id], |r| r.get(0))?)).unwrap()
+}
+
+/// initiateAuthentication at the SM-DP+'s address, then the card's answer
+/// for the matching ID: (transaction ID, authenticateServerResponse).
+async fn authenticate_server(h: &Harness, card: &mut veuicc::card::Card, mid: &str) -> (String, Vec<u8>) {
+    use base64::Engine;
+    let b64 = rsp_server::es9p::b64_encode;
+    let ch = card.es10(&tlv::tlv(0xBF2E, &[])).unwrap();
+    let ch = tlv::parse_exact(&ch).unwrap();
+    let challenge = tlv::Reader::new(ch.value).unwrap().required(0x80).unwrap().value.to_vec();
+    let info1 = card.es10(&tlv::tlv(0xBF20, &[])).unwrap();
+    let ia = h.post("initiateAuthentication", json!({"euiccChallenge": b64(&challenge), "euiccInfo1": b64(&info1), "smdpAddress": ADDR})).await.body.unwrap();
+    let un = |k: &str| base64::engine::general_purpose::STANDARD.decode(ia[k].as_str().unwrap()).unwrap();
+    let ctx = [tlv::tlv(0x80, mid.as_bytes()), tlv::tlv_parts(0xA1, &[&tlv::tlv(0x80, &[0x35, 0x29, 0x06, 0x11]), &tlv::tlv(0xA1, &[])])].concat();
+    let asr = card.es10(&tlv::tlv_parts(0xBF38, &[&un("serverSigned1"), &un("serverSignature1"), &un("euiccCiPKIdToBeUsed"), &un("serverCertificate"), &tlv::tlv(0xA0, &ctx)])).unwrap();
+    (ia["transactionId"].as_str().unwrap().to_string(), asr)
+}
+
+/// The page's codes on the SM-DP+'s own address: its ES9+ starts each
+/// download and hands it over to the demo database once the matching ID
+/// names a demo code; the rest of the download and the eUICC's
+/// notifications follow.
+#[tokio::test]
+async fn codes_on_the_smdp_address() {
+    let h = demo_on_smdp("demo-shared");
+    assert!(h.cfg.demo_shares_smdp() && h.cfg.demo.smdp_address.is_empty());
+    let c = call(&h, "GET", "/demo/config", None, PEER, false).await;
+    assert_eq!(c.body["smdp_address"], json!(ADDR));
+    // one of the SM-DP+'s own codes, and a demo code with the same ICCID (another database)
+    let iccids = h.import(1, 7);
+    let iccid = iccids[0].clone();
+    let po = h.order(rsp_server::inventory::OrderKind::Single, &iccids);
+    let r = make(&h, json!({"iccid": iccid})).await;
+    assert_eq!(r.status, 201, "{}", r.raw);
+    let (ac, mid) = (r.body["activation_code"].as_str().unwrap().to_string(), r.body["matching_id"].as_str().unwrap().to_string());
+    assert_eq!(ac, format!("LPA:1${ADDR}${mid}"));
+
+    // the SM-DP+'s code: the main database
+    let mut card1 = h.card(1);
+    assert_eq!(h.lpa(&mut card1).download(&h.ac(&po), None, None).await.unwrap(), DownloadOutcome::Installed { iccid: iccid.clone(), seq: 1 });
+    h.lpa(&mut card1).process_notifications().await.unwrap();
+    assert_eq!(h.state_of(&iccid), state::INSTALLED);
+    // the demo code, at the same address: the demo database
+    let mut card2 = h.card(2);
+    assert_eq!(h.lpa(&mut card2).download(&ac, None, None).await.unwrap(), DownloadOutcome::Installed { iccid: iccid.clone(), seq: 1 });
+    assert!(card2.notification_config(&iccid).iter().all(|n| n.address == ADDR));
+    h.lpa(&mut card2).process_notifications().await.unwrap();
+    let p = demo_profile(&h, &iccid);
+    assert_eq!((p.state.as_str(), p.eid.as_deref()), (state::INSTALLED, Some(card2.state.eid.as_str())));
+    let s = status(&h, &ac).await;
+    let dev = &s.body["device"];
+    assert_eq!((dev["eid"].clone(), dev["remote_addr"].clone(), dev["installed"].clone()), (json!(card2.state.eid), json!("192.0.2.10"), json!(true)), "{}", s.raw);
+    let steps: Vec<String> = s.body["attempts"].as_array().unwrap().iter().map(|a| format!("{} {}", a["function"].as_str().unwrap(), a["result"].as_str().unwrap())).collect();
+    for f in ["authenticateClient ok", "getBoundProfilePackage ok", "handleNotification ok"] {
+        assert!(steps.contains(&f.to_string()), "{steps:?}");
+    }
+    // its session, and the log of its initiateAuthentication (now the order's), moved to the demo database
+    assert!(steps.contains(&"initiateAuthentication ok".to_string()), "{steps:?}");
+    let ddb = ddb(&h);
+    let tid = session_of(&ddb, p.id);
+    assert_eq!(count_in(&ddb, &format!("SELECT count(*) FROM es9p_requests WHERE transaction_id='{tid}' AND function='initiateAuthentication' AND order_id IS NOT NULL")), 1);
+    assert_eq!(count_in(&h.db, &format!("SELECT count(*) FROM sessions WHERE transaction_id='{tid}'")) + count_in(&h.db, &format!("SELECT count(*) FROM es9p_requests WHERE transaction_id='{tid}'")), 0);
+    // the main database has its own download only
+    assert_eq!(count_in(&h.db, "SELECT count(*) FROM sessions"), 1);
+    assert_eq!(h.notification_count("1=1"), 1);
+
+    // the eUICCs' notifications go where the ICCID is bound to that eUICC
+    assert_eq!((card2.enable(&iccid).unwrap(), card1.enable(&iccid).unwrap()), (0, 0));
+    h.lpa(&mut card2).process_notifications().await.unwrap();
+    h.lpa(&mut card1).process_notifications().await.unwrap();
+    assert_eq!((demo_profile(&h, &iccid).state, h.state_of(&iccid)), (state::ENABLED.to_string(), state::ENABLED.to_string()));
+    assert_eq!(h.notification_count("1=1"), 2);
+    // ... or where its history is, once the demo profile is deleted (it is
+    // still on the eUICC); deleting it removes its whole log, the
+    // initiateAuthentication handed over too
+    expire_all(&h);
+    assert_eq!(rsp_server::demo::purge_expired(&ddb, 24).unwrap(), 1);
+    assert_eq!(count_in(&ddb, &format!("SELECT count(*) FROM es9p_requests WHERE transaction_id='{tid}'")), 0);
+    let before = count_in(&ddb, "SELECT count(*) FROM notifications");
+    assert_eq!(card2.disable(&iccid).unwrap(), 0);
+    h.lpa(&mut card2).process_notifications().await.unwrap();
+    assert_eq!((count_in(&ddb, "SELECT count(*) FROM notifications"), h.notification_count("1=1")), (before + 1, 2));
+    // a copy bound to the eUICC comes before history: card 1 deletes the
+    // SM-DP+'s copy, then gets a demo copy of the same ICCID and enables it
+    assert_eq!((card1.disable(&iccid).unwrap(), card1.delete(&iccid).unwrap()), (0, 0));
+    h.lpa(&mut card1).process_notifications().await.unwrap();
+    assert_eq!(h.state_of(&iccid), state::DELETED);
+    let r = make(&h, json!({"iccid": iccid})).await;
+    assert_eq!(r.status, 201, "{}", r.raw);
+    assert!(matches!(h.lpa(&mut card1).download(r.body["activation_code"].as_str().unwrap(), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    assert_eq!(card1.enable(&iccid).unwrap(), 0);
+    h.lpa(&mut card1).process_notifications().await.unwrap();
+    assert_eq!((demo_profile(&h, &iccid).state, h.state_of(&iccid)), (state::ENABLED.to_string(), state::DELETED.to_string()));
+    assert_eq!(h.notification_count("1=1"), 4);
+
+    // a code of neither: refused by the SM-DP+, in the main database
+    let mut card3 = h.card(3);
+    let e = h.lpa(&mut card3).download(&format!("LPA:1${ADDR}$NOSUCHCODE"), None, None).await.unwrap_err();
+    assert_eq!(server_error(&e).map(|(s, _)| s), Some("8.2.6".into()), "{e:#}");
+    assert_eq!(count_in(&h.db, "SELECT count(*) FROM sessions WHERE state='failed'"), 1);
+
+    // cancelled after authenticateClient: the demo database releases its profile
+    let r = make(&h, json!({})).await;
+    let (ac2, iccid2) = (r.body["activation_code"].as_str().unwrap().to_string(), r.body["iccid"].as_str().unwrap().to_string());
+    let mut card4 = h.card(4);
+    assert_eq!(h.lpa(&mut card4).download(&ac2, None, Some(StopAfter::AuthenticateClient)).await.unwrap(), DownloadOutcome::Stopped);
+    let p2 = demo_profile(&h, &iccid2);
+    assert_eq!(p2.state, state::RESERVED);
+    let tid = session_of(&ddb, p2.id);
+    let csr = card4.es10(&tlv::tlv_parts(0xBF41, &[&tlv::tlv(0x80, &hex::decode(&tid).unwrap()), &tlv::tlv(0x81, &[0])])).unwrap();
+    let r = h.post("cancelSession", json!({"transactionId": tid, "cancelSessionResponse": rsp_server::es9p::b64_encode(&csr)})).await;
+    assert_eq!(r.body.unwrap()["header"]["functionExecutionStatus"]["status"], "Executed-Success");
+    assert_eq!(demo_profile(&h, &iccid2).state, state::AVAILABLE);
+
+    // deleted by the visitor before its installation result came: the
+    // result has no session anywhere, and goes to the demo database
+    let r = make(&h, json!({})).await;
+    let ac3 = r.body["activation_code"].as_str().unwrap().to_string();
+    let mut card5 = h.card(5);
+    assert!(matches!(h.lpa(&mut card5).download(&ac3, None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    assert_eq!(call(&h, "POST", "/demo/delete", Some(json!({"code": ac3})), PEER, true).await.status, 200);
+    let before = count_in(&ddb, "SELECT count(*) FROM notifications");
+    h.lpa(&mut card5).process_notifications().await.unwrap();
+    assert_eq!((count_in(&ddb, "SELECT count(*) FROM notifications"), h.notification_count("1=1")), (before + 1, 4));
+    assert_eq!(count_in(&h.db, "SELECT count(*) FROM sessions"), 2);
+}
+
+/// Only the eUICC that started a session moves it: a response for another
+/// transaction (here, another card's, for a demo code) leaves it where it
+/// is, and the SM-DP+ refuses it as before.  A copy left in the demo
+/// database by an interrupted move is used when the move is tried again.
+#[tokio::test]
+async fn a_handover_needs_the_sessions_own_euicc() {
+    let h = demo_on_smdp("demo-shared-handover");
+    let ddb = ddb(&h);
+    let r = make(&h, json!({})).await;
+    let (mid, iccid) = (r.body["matching_id"].as_str().unwrap().to_string(), r.body["iccid"].as_str().unwrap().to_string());
+    let b64 = rsp_server::es9p::b64_encode;
+    let mut victim = h.card(1);
+    let (vtid, _) = authenticate_server(&h, &mut victim, "SOMECODE").await;
+    let mut other = h.card(2);
+    let (_, asr) = authenticate_server(&h, &mut other, &mid).await;
+    let r = h.post("authenticateClient", json!({"transactionId": vtid, "authenticateServerResponse": b64(&asr)})).await;
+    assert_eq!(r.body.as_ref().unwrap()["header"]["functionExecutionStatus"]["status"], "Failed", "{:?}", r.body);
+    let in_main = h.db.with(|c| rsp_server::db::get_session(c, &vtid)).unwrap().unwrap();
+    assert_eq!(in_main.state, "failed");
+    assert_eq!(count_in(&ddb, &format!("SELECT count(*) FROM sessions WHERE transaction_id='{vtid}'")), 0);
+    assert_eq!(demo_profile(&h, &iccid).state, state::AVAILABLE);
+
+    // a copy already in the demo database (the move stopped after copying)
+    let mut card = h.card(3);
+    let (tid, asr) = authenticate_server(&h, &mut card, &mid).await;
+    let s = h.db.with(|c| rsp_server::db::get_session(c, &tid)).unwrap().unwrap();
+    ddb.with(|c| {
+        c.execute(
+            "INSERT INTO sessions(transaction_id, state, remote_addr, credential, ci_pkid, server_challenge, created_at, updated_at) VALUES (?1,'initiated',?2,?3,?4,?5,?6,?7)",
+            rsp_server::sql::params![tid, s.remote_addr, s.credential, s.ci_pkid, s.server_challenge, s.created_at, s.updated_at],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let r = h.post("authenticateClient", json!({"transactionId": tid, "authenticateServerResponse": b64(&asr)})).await;
+    assert_eq!(r.body.as_ref().unwrap()["header"]["functionExecutionStatus"]["status"], "Executed-Success", "{:?}", r.body);
+    assert_eq!(demo_profile(&h, &iccid).state, state::RESERVED);
+    assert!(h.db.with(|c| rsp_server::db::get_session(c, &tid)).unwrap().is_none());
+}
+
+/// A copy only reserved for an eUICC (a download stopped after
+/// authenticateClient) does not take the notifications of the copy
+/// delivered to it from the other database.
+#[tokio::test]
+async fn a_delivered_copy_comes_before_a_reserved_one() {
+    let h = demo_on_smdp("demo-shared-reserved");
+    let iccids = h.import(1, 50);
+    let iccid = iccids[0].clone();
+    let r = make(&h, json!({"iccid": iccid})).await;
+    let mut card = h.card(6);
+    assert!(matches!(h.lpa(&mut card).download(r.body["activation_code"].as_str().unwrap(), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    let po = h.order(rsp_server::inventory::OrderKind::Single, &iccids);
+    assert_eq!(h.lpa(&mut card).download(&h.ac(&po), None, Some(StopAfter::AuthenticateClient)).await.unwrap(), DownloadOutcome::Stopped);
+    assert_eq!(h.state_of(&iccid), state::RESERVED);
+    assert_eq!(card.enable(&iccid).unwrap(), 0);
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!((demo_profile(&h, &iccid).state, h.state_of(&iccid)), (state::ENABLED.to_string(), state::RESERVED.to_string()));
+    assert_eq!(h.notification_count("1=1"), 0);
+}
+
+/// One eUICC with copies of one ICCID from both databases: its
+/// notifications cannot be told apart (the signature names the card, not
+/// the copy), so they are recorded by the SM-DP+, flagged, and applied to
+/// neither copy.
+#[tokio::test]
+async fn copies_from_both_databases_on_one_euicc_are_ambiguous() {
+    let h = demo_on_smdp("demo-shared-ambiguous");
+    let iccids = h.import(1, 60);
+    let iccid = iccids[0].clone();
+    let po = h.order(rsp_server::inventory::OrderKind::Single, &iccids);
+    let mut card = h.card(7);
+    assert!(matches!(h.lpa(&mut card).download(&h.ac(&po), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    // the card deletes the SM-DP+'s copy (its notification not sent yet) and gets a demo copy
+    assert_eq!(card.delete(&iccid).unwrap(), 0);
+    let r = make(&h, json!({"iccid": iccid})).await;
+    assert!(matches!(h.lpa(&mut card).download(r.body["activation_code"].as_str().unwrap(), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    // the deletion (the SM-DP+'s copy installed, the demo's delivered): ambiguous;
+    // the installation result: the demo's (by its transaction)
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!((h.state_of(&iccid), demo_profile(&h, &iccid).state), (state::INSTALLED.to_string(), state::INSTALLED.to_string()));
+    assert_eq!(card.enable(&iccid).unwrap(), 0);
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!((h.state_of(&iccid), demo_profile(&h, &iccid).state), (state::INSTALLED.to_string(), state::INSTALLED.to_string()));
+    assert_eq!(h.notification_count("flags LIKE '%ambiguous_iccid%' AND tenant_id IS NULL AND profile_id IS NULL"), 2);
+}
+
+/// What one database applied for an ICCID on an eUICC makes older
+/// notifications for it stale in the other too (as within one database:
+/// they may be about another copy).
+#[tokio::test]
+async fn the_other_databases_history_makes_older_notifications_stale() {
+    let h = demo_on_smdp("demo-shared-stale");
+    let iccids = h.import(1, 70);
+    let iccid = iccids[0].clone();
+    let po = h.order(rsp_server::inventory::OrderKind::Single, &iccids);
+    let mut card = h.card(8);
+    assert!(matches!(h.lpa(&mut card).download(&h.ac(&po), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    // deleted on the card, its notification held back; then a demo copy, installed and its result sent
+    assert_eq!(card.delete(&iccid).unwrap(), 0);
+    let held = card.state.notifications.pop().unwrap();
+    let r = make(&h, json!({"iccid": iccid})).await;
+    assert!(matches!(h.lpa(&mut card).download(r.body["activation_code"].as_str().unwrap(), None, None).await.unwrap(), DownloadOutcome::Installed { .. }));
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!(demo_profile(&h, &iccid).state, state::INSTALLED);
+    // the demo copy is gone from the page; the held deletion comes now: the
+    // SM-DP+'s copy is the only one bound, but the demo database applied a
+    // later notification for the ICCID on this card
+    expire_all(&h);
+    assert_eq!(rsp_server::demo::purge_expired(&ddb(&h), 24).unwrap(), 1);
+    card.state.notifications.push(held);
+    h.lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!(h.state_of(&iccid), state::INSTALLED);
+    assert_eq!(h.notification_count("flags LIKE '%stale%'"), 1);
 }
 
 /// The page has an address of its own, `/demo` (the portal's script, which
@@ -465,12 +721,31 @@ fn demo_configuration() {
     assert_eq!(c.demo_db_path(), std::path::PathBuf::from("/srv/rsp-demo/demo.db"));
     // on the ES9+ listener, by a host name of its own
     assert!(ok(&|c| c.demo.listen = c.es9p.listen).is_ok());
+    // the SM-DP+'s own address (empty: the default), without a listener of its own
+    let same: [&dyn Fn(&mut rsp_server::Config); 2] = [&|c| c.demo.smdp_address = String::new(), &|c| c.demo.smdp_address = c.smdp_address.to_uppercase()];
+    for f in same {
+        let mut c = rsp_server::Config { db_path: "/var/lib/rsp-server/rsp.db".into(), ..Default::default() };
+        (c.demo.enabled, c.demo.smdp_address) = (true, "demo.smdp.example.com".into());
+        assert!(!c.demo_shares_smdp());
+        f(&mut c);
+        // (as the SM-DP+ writes it, in every code)
+        assert!(c.demo_shares_smdp() && c.demo_smdp_address() == c.smdp_address);
+        assert!(ok(&|d| {
+            f(d);
+            d.demo.listen = d.portal.listen;
+        })
+        .is_ok());
+    }
     type Change<'a> = &'a dyn Fn(&mut rsp_server::Config);
     let bad: Vec<(Change, &str)> = vec![
         (&|c| c.storage.master_key_file = None, "master_key_file"),
         (&|c| c.portal.enabled = false, "a page of the portal"),
-        (&|c| c.demo.smdp_address = String::new(), "demo.smdp_address"),
-        (&|c| c.demo.smdp_address = c.smdp_address.clone(), "must differ from smdp_address"),
+        (&|c| c.demo.smdp_address = "demo.smdp.example.com$x".into(), "demo.smdp_address"),
+        (&|c| c.demo.smdp_address = " demo.smdp.example.com".into(), "demo.smdp_address"),
+        (&|c| c.demo.smdp_address = ":8443".into(), "demo.smdp_address"),
+        (&|c| c.demo.smdp_address = format!("{}:443", c.smdp_address), "written another way"),
+        (&|c| (c.smds.enabled, c.smds.address, c.pki.ds_credentials) = (true, "smds.example.com".into(), vec![rsp_server::config::DsCredentialConfig { name: "ds".into(), dsauth_cert: "/x".into(), dsauth_key: "/y".into() }]), ""),
+        (&|c| (c.smds.enabled, c.smds.address, c.pki.ds_credentials, c.demo.smdp_address) = (true, "smds.example.com".into(), vec![rsp_server::config::DsCredentialConfig { name: "ds".into(), dsauth_cert: "/x".into(), dsauth_key: "/y".into() }], "smds.example.com:9443".into()), "other than smds.address"),
         (&|c| c.demo.dir = Some("/var/lib/rsp-server".into()), ""),
         (&|c| (c.db_path, c.demo.dir) = ("/srv/x/demo.db".into(), Some("/srv/x".into())), "would be the main database"),
         (&|c| (c.demo.listen, c.demo.smdp_address) = (c.es9p.listen, "192.0.2.1:8443".into()), "needs a host name"),

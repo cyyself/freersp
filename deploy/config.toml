@@ -165,12 +165,15 @@ mail_from = "portal@example.com"
 # Test eSIM page: a page of the portal (an option in its top bar) where anyone,
 # without an account, makes a test eSIM from one of the platform's templates,
 # with given or random ICCID/IMSI/Ki/OPc, and downloads it; deleted when its
-# activation code expires. Everything it makes is in its own SQLite database,
-# served under its own SM-DP+ address (see docs/demo.md). Needs [portal] enabled.
+# activation code expires. Everything it makes is in its own SQLite database
+# (see docs/demo.md). Needs [portal] enabled.
 #[demo]
 #enabled = true
-#smdp_address = "demo.smdp.example.com"   # its activation codes' SM-DP+ (another name or port)
-#listen = "127.0.0.1:8085"      # its ES9+, on its own database (= es9p.listen: by host name)
+# its activation codes' SM-DP+: by default this server's smdp_address, whose
+# ES9+ hands their downloads to the demo database (one server only); or an
+# address of its own (another name or port) with its own ES9+ on `listen`
+#smdp_address = "demo.smdp.example.com"
+#listen = "127.0.0.1:8085"      # (only with an address of its own; = es9p.listen: by host name)
 #dir = "/var/lib/rsp-server/demo"   # its own SQLite database (default: demo/ next to db_path)
 #templates = ["TS.48"]          # `freersp template list`: the platform's own templates
 #lifetime_hours = 24
