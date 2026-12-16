@@ -1650,7 +1650,7 @@ pages.outbox = async () => {
 // bar's "Test eSIM" option.  Its API (/demo/...) uses no cookies; every
 // request carries X-RSP-Demo.  One profile is shown at a time; an answer for
 // an earlier one (a view that changed meanwhile) is dropped.
-const demo = { code: null, timer: null, view: 0, root: null };
+const demo = { code: null, timer: null, view: 0, root: null, mode: 'template', maxUpp: 0 };
 // an element of the page (inside its container: the page may exist twice, the
 // signed-out one hidden)
 const d$ = sel => (demo.root ? demo.root.querySelector(sel) : null);
@@ -1695,18 +1695,22 @@ function demoRow(dl, label, value, tag) {
 async function demoPage(el) {
   demoStop();
   demo.root = el;
+  demo.mode = 'template';
   el.innerHTML = `<div class="demo-main">
     <p class="muted" id="dm-intro">Make a test eSIM profile and download it to a test eUICC.</p>
     <section class="card">
       <div class="card-head"><h3>New profile</h3></div>
       <form id="dm-make" class="card-body form-grid" autocomplete="off">
-        <label class="full">Template<select id="dm-template"></select></label>
-        <label>ICCID<input id="dm-iccid" inputmode="numeric" maxlength="22" placeholder="random" spellcheck="false"><span class="hint" id="dm-iccid-hint">19 or 20 digits</span></label>
-        <label>IMSI<input id="dm-imsi" inputmode="numeric" maxlength="15" placeholder="random" spellcheck="false"><span class="hint" id="dm-imsi-hint"></span></label>
-        <label>Ki<input id="dm-ki" class="mono" maxlength="32" placeholder="random" spellcheck="false"><span class="hint">32 hex digits</span></label>
-        <label>OPc<input id="dm-opc" class="mono" maxlength="32" placeholder="random" spellcheck="false"><span class="hint">32 hex digits</span></label>
-        <p class="full muted small">Empty fields get random values. The IMSI and random Ki and OPc are shown once, on this page; the keys are not stored anywhere but in the profile.</p>
-        <div class="full demo-actions"><button class="btn" type="button" id="dm-random">All random</button><button class="btn primary" type="submit" id="dm-go">Make profile</button></div>
+        <div class="full hidden" id="dm-mode-box"><div class="seg" id="dm-mode"><button type="button" class="on" data-mode="template">From a template</button><button type="button" data-mode="upload">Upload a profile (.der)</button></div></div>
+        <label class="full dm-tpl">Template<select id="dm-template"></select></label>
+        <label class="dm-tpl">ICCID<input id="dm-iccid" inputmode="numeric" maxlength="22" placeholder="random" spellcheck="false"><span class="hint" id="dm-iccid-hint">19 or 20 digits</span></label>
+        <label class="dm-tpl">IMSI<input id="dm-imsi" inputmode="numeric" maxlength="15" placeholder="random" spellcheck="false"><span class="hint" id="dm-imsi-hint"></span></label>
+        <label class="dm-tpl">Ki<input id="dm-ki" class="mono" maxlength="32" placeholder="random" spellcheck="false"><span class="hint">32 hex digits</span></label>
+        <label class="dm-tpl">OPc<input id="dm-opc" class="mono" maxlength="32" placeholder="random" spellcheck="false"><span class="hint">32 hex digits</span></label>
+        <p class="full muted small dm-tpl">Empty fields get random values. The IMSI and random Ki and OPc are shown once, on this page; the keys are not stored anywhere but in the profile.</p>
+        <label class="full dm-up hidden">Profile package<input type="file" id="dm-file" accept=".der,application/octet-stream"><span class="hint" id="dm-file-hint"></span></label>
+        <p class="full muted small dm-up hidden">Your profile is used as it is: its ICCID, IMSI and keys (stored only inside the profile, encrypted, and deleted with it).</p>
+        <div class="full demo-actions"><button class="btn dm-tpl" type="button" id="dm-random">All random</button><button class="btn primary" type="submit" id="dm-go">Make profile</button></div>
         <p class="full error-text" id="dm-make-error"></p>
       </form>
     </section>
@@ -1750,10 +1754,19 @@ async function demoPage(el) {
     const btn = d$('#dm-go');
     btn.disabled = true;
     try {
-      const body = { template: d$('#dm-template').value };
-      for (const k of ['iccid', 'imsi', 'ki', 'opc']) {
-        const v = d$('#dm-' + k).value.trim();
-        if (v) body[k] = v;
+      let body;
+      if (demo.mode === 'upload') {
+        const f = d$('#dm-file').files[0];
+        if (!f) throw new Error('Choose a profile package (.der) to upload.');
+        // (the server refuses a larger one)
+        if (f.size > demo.maxUpp) throw new Error(`The file has ${f.size} bytes; this page takes at most ${demo.maxUpp}.`);
+        body = { upp: b64(await readFile(f)) };
+      } else {
+        body = { template: d$('#dm-template').value };
+        for (const k of ['iccid', 'imsi', 'ki', 'opc']) {
+          const v = d$('#dm-' + k).value.trim();
+          if (v) body[k] = v;
+        }
       }
       const r = await demoCall('/demo/profiles', body);
       // the keys are not kept in the form
@@ -1765,6 +1778,16 @@ async function demoPage(el) {
       btn.disabled = false;
     }
   });
+  // a template's fields, or an upload
+  const setMode = mode => {
+    demo.mode = mode;
+    for (const b of demo.root.querySelectorAll('#dm-mode button')) b.classList.toggle('on', b.dataset.mode === mode);
+    for (const e of demo.root.querySelectorAll('.dm-tpl')) e.classList.toggle('hidden', mode !== 'template');
+    for (const e of demo.root.querySelectorAll('.dm-up')) e.classList.toggle('hidden', mode !== 'upload');
+    d$('#dm-go').textContent = mode === 'upload' ? 'Upload and make profile' : 'Make profile';
+    demoText('#dm-make-error', '');
+  };
+  for (const b of demo.root.querySelectorAll('#dm-mode button')) b.addEventListener('click', () => setMode(b.dataset.mode));
   d$('#dm-random').addEventListener('click', () => {
     for (const k of ['iccid', 'imsi', 'ki', 'opc']) d$('#dm-' + k).value = '';
     d$('#dm-make').requestSubmit();
@@ -1808,10 +1831,20 @@ async function demoPage(el) {
       o.textContent = t.name + (apps ? ` (${apps}${t.suci ? ', 5G SUCI' : ''})` : '');
       sel.appendChild(o);
     }
+    demo.maxUpp = c.max_upp_bytes || 0;
+    if (c.uploads) {
+      d$('#dm-mode-box').classList.remove('hidden');
+      demoText('#dm-file-hint', `A SAIP profile package (DER), at most ${Math.floor(demo.maxUpp / 1024)} KiB: an IMSI starting with ${c.allowed_imsi_prefixes.join(' or ')} (test networks), no Java Card applications.`);
+    }
     if (!c.templates.length) {
-      demoText('#dm-make-error', 'No template is available; the operator has to set one up.');
-      d$('#dm-go').disabled = true;
-      d$('#dm-random').disabled = true;
+      d$('#dm-mode-box').querySelector('[data-mode="template"]').disabled = true;
+      if (c.uploads) {
+        setMode('upload');
+      } else {
+        demoText('#dm-make-error', 'No template is available; the operator has to set one up.');
+        d$('#dm-go').disabled = true;
+        d$('#dm-random').disabled = true;
+      }
     }
     demoText('#dm-imsi-hint', `starts with ${c.allowed_imsi_prefixes.join(' or ')} (test networks); random: ${c.imsi_prefix}…`);
     demoText('#dm-iccid-hint', `19 or 20 digits; random: ${c.iccid_prefix}…`);
@@ -1852,14 +1885,16 @@ function demoShow(r) {
   const dl = d$('#dm-values');
   const gen = new Set(r.generated || []);
   if (r.template) demoRow(dl, 'Template', r.template);
+  if (r.uploaded) demoRow(dl, 'Profile', 'your upload');
   demoRow(dl, 'ICCID', r.iccid, gen.has('iccid') ? 'random' : '');
   // the IMSI and random keys come only with the answer that made the profile
-  if (r.imsi) demoRow(dl, 'IMSI', r.imsi, gen.has('imsi') ? 'random, shown once' : 'shown once');
-  if (r.generated) {
+  // (an upload's IMSI is the visitor's own)
+  if (r.imsi) demoRow(dl, 'IMSI', r.imsi, r.uploaded ? '' : gen.has('imsi') ? 'random, shown once' : 'shown once');
+  if (r.generated && !r.uploaded) {
     demoRow(dl, 'Ki', r.ki || 'as you gave it', r.ki ? 'random, shown once' : '');
     demoRow(dl, 'OPc', r.opc || 'as you gave it', r.opc ? 'random, shown once' : '');
   }
-  const once = [r.imsi && 'IMSI', r.ki && 'Ki', r.opc && 'OPc'].filter(Boolean);
+  const once = [r.imsi && !r.uploaded && 'IMSI', r.ki && 'Ki', r.opc && 'OPc'].filter(Boolean);
   demoText('#dm-keys-once', once.length ? `Write down the ${once.length > 1 ? once.slice(0, -1).join(', ') + ' and ' + once[once.length - 1] : once[0]} now: ${once.length > 1 ? 'they are' : 'it is'} not shown again.` : '');
   d$('#dm-keys-once').classList.toggle('hidden', !once.length);
   if (r.expires_at) demoText('#dm-expiry', `The activation code expires and the profile is deleted at ${new Date(r.expires_at).toLocaleString()}.`);

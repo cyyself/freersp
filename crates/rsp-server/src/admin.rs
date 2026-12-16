@@ -331,10 +331,17 @@ pub fn resources() -> Router<Arc<AdminState>> {
 
 /// Read a request body of at most `limit` bytes within two minutes, with no
 /// pause longer than ten seconds.
-async fn read_body(mut body: axum::body::Body, limit: usize) -> R<zeroize::Zeroizing<Vec<u8>>> {
+async fn read_body(body: axum::body::Body, limit: usize) -> R<zeroize::Zeroizing<Vec<u8>>> {
+    read_body_within(body, limit, Duration::from_secs(120)).await
+}
+
+/// A request body of at most `limit` bytes (`413` beyond), all of it within
+/// `total` and each part within 10 seconds (`408`), into a buffer that is
+/// zeroized whatever happens.
+pub(crate) async fn read_body_within(mut body: axum::body::Body, limit: usize, total: Duration) -> R<zeroize::Zeroizing<Vec<u8>>> {
     use http_body_util::BodyExt;
     let late = || AdminError(StatusCode::REQUEST_TIMEOUT, "the request body did not arrive in time".into());
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    let deadline = tokio::time::Instant::now() + total;
     // bodies may hold keys (UPPs, sheets): zeroized if abandoned, and grown
     // without leaving copies behind
     let mut out = zeroize::Zeroizing::new(Vec::new());

@@ -12,8 +12,8 @@ osmo-smdpp and builds Bound Profile Packages byte for byte like pySim.
 * **Push:** to a device through the built-in SM-DS, with no QR code.
 * **Interfaces:** a web console, an admin API and a CLI.
 * **Test eSIM page (optional, in the portal):** anyone makes a test eSIM,
-  with given or random ICCID, IMSI, Ki and OPc, and downloads it; deleted
-  after a day.
+  with given or random ICCID, IMSI, Ki and OPc or from their own profile
+  package (`.der`), and downloads it; deleted after a day.
 * **Multi-tenant portal (optional):** organisations, members, API keys and
   quotas, with UPPs encrypted at rest.
 * **Databases:** a SQLite file, or PostgreSQL or MySQL shared by several

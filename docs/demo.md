@@ -3,7 +3,8 @@
 With `[demo]` on, the portal gets a **Test eSIM** page: anyone, without an
 account, makes a test eSIM profile there and downloads it to a test eUICC.
 Each field (ICCID, IMSI, Ki, OPc) is either given or left empty for a random
-value. The visitor gets the activation code, its QR code and the lpac
+value; or the visitor uploads a profile package (`.der`) of their own. The
+visitor gets the activation code, its QR code and the lpac
 commands, and can follow the download on the page.
 
 The page has its own address on the portal, `https://portal.example.com/demo`,
@@ -64,6 +65,33 @@ sign-in page links to it, and so does the console's **Test eSIM** button.
     name.
 * **Templates:** profiles are built from your own templates (the platform's,
   not an organisation's). Visitors choose one of `demo.templates`.
+* **Uploads** (`demo.uploads`, on by default): a visitor may instead upload
+  a profile package of their own (a SAIP UPP, `.der`), used as it is: its
+  ICCID, IMSI and keys (never sent back). It must be at most
+  `demo.max_upp_bytes` (64 KiB by default, 128 KiB at most; TS.48 test
+  profiles are about 12 KiB). It is checked like an organisation's upload:
+  a well-formed package with an IMSI starting with one of
+  `demo.allowed_imsi_prefixes`, no Java Card applications, no profile
+  elements the platform does not know. It is checked again when it is sent.
+  Profile packages of SAIP 2.x elements are taken (as TS.48 v1 to v5);
+  newer elements (SAIP 3) are refused. Its ICCID must not be one another
+  demo profile has, so a stock TS.48 file can be up only once at a time;
+  the templates give random ICCIDs. Switching uploads off stops new ones;
+  profiles uploaded before stay until they expire.
+  Hard limits, in the server: a request that declares (`Content-Length`)
+  more than an upload can take, the package in base64 and a little JSON,
+  is refused unread (`413`); any body is read up to that size only (one of
+  unknown size is cut off there); the package, once decoded, must be at
+  most `demo.max_upp_bytes` (`413`). At most 8 requests of upload size (or
+  of unknown size) are received at once, from all addresses together
+  (`503` beyond), and one per address, an IPv6 /64 (`429`), each within 10
+  seconds; packages are parsed one at a time, off the server's request
+  workers. Uploads count against the same
+  limits per address as other profiles. Behind nginx, let it pass the
+  upload through as it comes (`proxy_request_buffering off`, as in
+  `deploy/nginx-rsp-portal.conf`): buffered, nginx would hold the whole
+  request (in a temporary file when large) before the server's limits
+  apply. With `demo.templates` empty, the page takes uploads only.
 * **Test networks only:** a given IMSI must start with one of
   `demo.allowed_imsi_prefixes` (MCC 001 and 999 by default). That list is the
   boundary: the demo does not check it against a list of test networks of
@@ -148,6 +176,8 @@ per_address_per_hour = 10
 iccid_prefix = "8999"
 imsi_prefix = "00101"
 allowed_imsi_prefixes = ["001", "999"]
+uploads = true                   # visitors may upload a .der of their own
+max_upp_bytes = 65536            # (at most 131072)
 ```
 
 The page is served wherever the portal is: behind nginx
@@ -177,6 +207,9 @@ D=https://portal.example.com
 curl -s $D/demo/config
 # all random (or give "template", "iccid", "imsi", "ki", "opc")
 curl -s -H 'X-RSP-Demo: 1' -H 'Content-Type: application/json' --data '{}' $D/demo/profiles
+# or a profile package of your own, used as it is
+printf '{"upp":"%s"}' "$(base64 -w0 profile.der)" |
+  curl -s -H 'X-RSP-Demo: 1' -H 'Content-Type: application/json' --data-binary @- $D/demo/profiles
 lpac profile download -a 'LPA:1$smdp.example.com$<matching id>'
 lpac notification process -a -r      # the installation result, for the page
 # its state and download attempts; delete it
@@ -187,7 +220,9 @@ curl -s -H 'X-RSP-Demo: 1' -H 'Content-Type: application/json' --data '{"code":"
 `POST /demo/profiles` answers `201` with `iccid`, `imsi`, `template`,
 `activation_code`, `matching_id`, `smdp_address`, `qr_svg`, `expires_at`,
 `generated` (which values are random), and `ki` and `opc` when they are
-random. `POST /demo/status` answers with `activation_code`, `matching_id`,
+random; for an upload, `uploaded: true`, its ICCID and IMSI, and no
+template or keys. `GET /demo/config` tells whether the page takes uploads
+(`uploads`) and their largest size (`max_upp_bytes`). `POST /demo/status` answers with `activation_code`, `matching_id`,
 `smdp_address`, `qr_svg`, `iccid`, `state`, `eid` (the profile's, once it
 is bound), `device` and the ES9+ `attempts` (each with its `remote_addr`,
 `eid` and `user_agent`); not the IMSI. `device` is the last download that

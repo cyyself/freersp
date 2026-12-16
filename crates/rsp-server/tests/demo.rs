@@ -50,8 +50,10 @@ async fn call_on(router: axum::Router, method: &str, path: &str, body: Option<Va
     }
     let body = match body {
         Some(v) => {
-            b = b.header("content-type", "application/json");
-            Body::from(v.to_string())
+            // (as browsers send it)
+            let v = v.to_string();
+            b = b.header("content-type", "application/json").header("content-length", v.len());
+            Body::from(v)
         }
         None => Body::empty(),
     };
@@ -476,6 +478,135 @@ async fn the_other_databases_history_makes_older_notifications_stale() {
     assert_eq!(h.notification_count("flags LIKE '%stale%'"), 1);
 }
 
+/// A profile package (UPP) for a test network, as a visitor would upload it.
+fn upp_for(iccid: &str, imsi: &str) -> Vec<u8> {
+    let sub = build::Subscriber { iccid: iccid.into(), imsi: imsi.into(), ki: zeroize::Zeroizing::new([0x11; 16]), opc: zeroize::Zeroizing::new([0x22; 16]), ..Default::default() };
+    build::build(&build::sample_base(), &build::Carrier::default(), &sub).unwrap().to_vec()
+}
+
+fn upload_body(upp: &[u8]) -> Value {
+    json!({"upp": rsp_server::es9p::b64_encode(upp)})
+}
+
+/// A request to make a profile with this declared Content-Length (what is sent is small).
+async fn make_declaring(h: &Harness, length: u64) -> u16 {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/demo/profiles")
+        .header("x-rsp-demo", "1")
+        .header("content-type", "application/json")
+        .header("content-length", length.to_string())
+        .body(Body::from("{}"))
+        .unwrap();
+    req.extensions_mut().insert(ConnectInfo(PEER.parse::<SocketAddr>().unwrap()));
+    h.portal.clone().oneshot(req).await.unwrap().status().as_u16()
+}
+
+/// A visitor's own profile package, used as it is: its ICCID, IMSI and keys
+/// (never sent back), within the page's rules; a hard size limit, checked
+/// before the body is read.
+#[tokio::test]
+async fn an_uploaded_profile() {
+    let h = demo("demo-upload", DemoConfig::default());
+    let c = call(&h, "GET", "/demo/config", None, PEER, false).await;
+    assert_eq!((c.body["uploads"].clone(), c.body["max_upp_bytes"].clone()), (json!(true), json!(64 * 1024)));
+    let upp = upp_for("8999100000000000013", "001019876543210");
+    let r = make(&h, upload_body(&upp)).await;
+    assert_eq!(r.status, 201, "{}", r.raw);
+    assert_eq!((r.body["uploaded"].clone(), r.body["iccid"].clone(), r.body["imsi"].clone(), r.body["generated"].clone()), (json!(true), json!("8999100000000000013"), json!("001019876543210"), json!([])));
+    assert!(r.body.get("ki").is_none() && r.body.get("opc").is_none() && !r.raw.contains("11111111111111111111111111111111"), "{}", r.raw);
+    let ac = r.body["activation_code"].as_str().unwrap().to_string();
+    assert!(ac.starts_with(&format!("LPA:1${DEMO_ADDR}$")));
+    // stored as uploaded (encrypted, an upload: checked again when it is sent), in the demo database only
+    let p = demo_profile(&h, "8999100000000000013");
+    let ddb = ddb(&h);
+    assert_eq!(ddb.with(|c| ddb.keys.read_upp(c, p.id)).unwrap().as_slice(), upp.as_slice());
+    assert_eq!(dcount(&h, &format!("SELECT count(*) FROM profiles WHERE id={} AND tenant_upload=1", p.id)), 1);
+    assert_eq!(count_in(&h.db, "SELECT count(*) FROM profiles"), 0);
+    assert_eq!(dcount(&h, "SELECT count(*) FROM events WHERE detail LIKE 'uploaded from 198.51.100.7 (%'"), 1);
+    // it downloads like any other
+    let mut card = h.card(1);
+    assert_eq!(h.demo_lpa(&mut card).download(&ac, None, None).await.unwrap(), DownloadOutcome::Installed { iccid: "8999100000000000013".into(), seq: 1 });
+    h.demo_lpa(&mut card).process_notifications().await.unwrap();
+    assert_eq!(status(&h, &ac).await.body["state"], json!(state::INSTALLED));
+
+    let refused: Vec<(Value, u16, &str)> = vec![
+        (upload_body(&upp), 400, "a demo profile with this ICCID (8999100000000000013) exists"),
+        (upload_body(&upp_for("8999100000000000021", "310150123456789")), 400, "IMSI 310150123456789 is not in a network"),
+        (upload_body(b"not a profile"), 400, "not a profile package"),
+        (json!({"upp": "%%%"}), 400, "upp must be the profile package (DER) in base64"),
+        (json!({"upp": rsp_server::es9p::b64_encode(&upp), "iccid": "8999100000000000039"}), 400, "used as it is"),
+        (json!({"upp": rsp_server::es9p::b64_encode(&vec![0x30; 64 * 1024 + 1])}), 413, "at most 65536"),
+        // an unknown field's name is not sent back unless it is short and plain
+        (json!({ "A".repeat(200): 1 }), 400, "unknown field; the fields"),
+    ];
+    for (body, code, msg) in refused {
+        let r = make(&h, body).await;
+        assert_eq!(r.status, code, "{msg}: {}", r.raw);
+        assert!(r.body["error"].as_str().unwrap().contains(msg), "{msg}: {}", r.raw);
+    }
+    // a request larger than one can be is refused unread
+    assert_eq!(make_declaring(&h, 64 * 1024 / 3 * 4 + 4096).await, 413);
+    assert_eq!(make_declaring(&h, u64::MAX).await, 413);
+
+    // uploads off: refused, and so is any request larger than a template's
+    let h = demo("demo-upload-off", DemoConfig { uploads: false, ..Default::default() });
+    let r = make(&h, upload_body(&[0x30; 8000])).await;
+    assert_eq!(r.status, 413, "{}", r.raw);
+    let r = make(&h, json!({"upp": "MA=="})).await;
+    assert!(r.status == 400 && r.raw.contains("does not take uploaded profiles"), "{}", r.raw);
+    assert_eq!(make_declaring(&h, 5000).await, 413);
+}
+
+/// A request body that never arrives (a slow or stalled upload).
+struct Stalled;
+
+impl hyper::body::Body for Stalled {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+    fn poll_frame(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        std::task::Poll::Pending
+    }
+}
+
+/// The server holds at most a few upload-sized bodies at once: one per
+/// address (an IPv6 /64), and a few from all addresses together; one more is
+/// turned away without being read.
+#[tokio::test]
+async fn few_uploads_at_once() {
+    let h = demo("demo-upload-slots", DemoConfig::default());
+    let send = |peer: String| {
+        let mut req = Request::builder().method("POST").uri("/demo/profiles").header("x-rsp-demo", "1").header("content-type", "application/json").body(Body::new(Stalled)).unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        h.portal.clone().oneshot(req)
+    };
+    let n = rsp_server::demo::UPLOADS_AT_ONCE;
+    let stalled: Vec<_> = (1..=n).map(|i| tokio::spawn(send(format!("198.51.100.{i}:5000")))).collect();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // another address: the server's slots are taken
+    assert_eq!(send("198.51.100.200:5000".into()).await.unwrap().status().as_u16(), 503);
+    // the same address: its one slot is taken
+    assert_eq!(send("198.51.100.1:5001".into()).await.unwrap().status().as_u16(), 429);
+    // a template's request (small, its size declared) is not held up
+    assert_eq!(make(&h, json!({})).await.status, 201);
+    for t in &stalled {
+        t.abort();
+    }
+    for t in stalled {
+        let _ = t.await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // IPv6: one per /64
+    let one = tokio::spawn(send("[2001:db8:1:2::1]:5000".into()));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(send("[2001:db8:1:2::99]:5000".into()).await.unwrap().status().as_u16(), 429);
+    one.abort();
+    let _ = one.await;
+    // the slots are free again
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(make(&h, upload_body(&upp_for("8999100000000000054", "001019876543212"))).await.status, 201);
+}
+
 /// The page has an address of its own, `/demo` (the portal's script, which
 /// shows it signed in or not); without the test eSIM page there is none.
 #[tokio::test]
@@ -752,7 +883,11 @@ fn demo_configuration() {
         (&|c| (c.demo.listen, c.demo.smdp_address) = (c.es9p.listen, format!("{}:9443", rsp_server::serve::host_of(&c.smdp_address))), "host name of its own"),
         (&|c| c.demo.listen = c.portal.listen, "overlaps portal.listen"),
         (&|c| c.es9p.listen = format!("0.0.0.0:{}", c.demo.listen.port()).parse().unwrap(), "overlaps es9p.listen"),
-        (&|c| c.demo.templates.clear(), "demo.templates"),
+        (&|c| (c.demo.templates, c.demo.uploads) = (vec![], false), "demo.templates"),
+        // (uploads only)
+        (&|c| c.demo.templates.clear(), ""),
+        (&|c| c.demo.max_upp_bytes = 128 * 1024 + 1, "demo.max_upp_bytes"),
+        (&|c| c.demo.max_upp_bytes = 1000, "demo.max_upp_bytes"),
         (&|c| c.demo.imsi_prefix = "31015".into(), "not in demo.allowed_imsi_prefixes"),
         (&|c| c.demo.allowed_imsi_prefixes = vec!["".into()], "empty prefix"),
         (&|c| c.demo.iccid_prefix = "89x".into(), "iccid_prefix"),

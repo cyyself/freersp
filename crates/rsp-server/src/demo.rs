@@ -20,7 +20,8 @@
 //! ```text
 //! /demo           the page (the portal's script; the same signed in or not)
 //! /demo/config    templates, lifetime, prefixes
-//! /demo/profiles  POST {template, iccid, imsi, ki, opc}: a profile and its activation code
+//! /demo/profiles  POST {template, iccid, imsi, ki, opc}, or {upp} (a profile
+//!                 package of the visitor's own): a profile and its activation code
 //! /demo/status    POST {code}: the profile's state and its download attempts
 //! /demo/delete    POST {code}: delete it now
 //! ```
@@ -66,7 +67,17 @@ const ACTOR: &str = "demo";
 /// The demo database's only tenant.
 const TENANT: i64 = DEFAULT_TENANT;
 const MAX_BODY: usize = 4096;
-/// A request body (at most 4 KiB) must arrive within this time.
+/// The largest profile package `demo.max_upp_bytes` may allow (anyone may upload).
+pub const MAX_UPLOAD_BYTES: usize = 128 * 1024;
+/// Upload-sized requests received (and handled) at once, from all addresses
+/// (one per address): at most this many bodies of `upload_body_limit` are
+/// held in memory.
+pub const UPLOADS_AT_ONCE: usize = 8;
+/// A request that makes a profile from an upload: the package in base64, and a little JSON.
+fn upload_body_limit(max_upp_bytes: usize) -> usize {
+    max_upp_bytes.div_ceil(3) * 4 + 1024
+}
+/// A request body (at most 4 KiB, or an upload) must arrive within this time.
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A whole request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -87,13 +98,33 @@ pub struct DemoState {
     /// status and delete requests with an unknown code, per address and minute
     lookups: FailureLimiter,
     builds: Arc<tokio::sync::Semaphore>,
+    /// upload-sized requests at once (`UPLOADS_AT_ONCE`)
+    uploads: Arc<tokio::sync::Semaphore>,
+    /// the addresses (IPv6: /64) with an upload-sized request under way
+    uploading: Arc<std::sync::Mutex<std::collections::HashSet<IpAddr>>>,
+}
+
+/// An upload-sized request under way: one of the server's few, and its
+/// address's only one.  Held until its work is done, also when the client
+/// is gone.
+struct UploadSlot {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    uploading: Arc<std::sync::Mutex<std::collections::HashSet<IpAddr>>>,
+    key: IpAddr,
+}
+
+impl Drop for UploadSlot {
+    fn drop(&mut self) {
+        self.uploading.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
 }
 
 impl DemoState {
     /// The page, with its database (made at the first start in `demo.dir`).
     pub fn new(cfg: Arc<Config>, db: Arc<Db>) -> Result<Arc<DemoState>> {
         let demo_db = Arc::new(open_db(&cfg)?);
-        demo_db.with(|c| Ok(c.execute("UPDATE tenants SET max_profiles=?1 WHERE id=?2", params![cfg.demo.max_profiles, TENANT])?))?;
+        // (uploads are checked again when sent, against these: no grants)
+        demo_db.with(|c| Ok(c.execute("UPDATE tenants SET max_profiles=?1, allow_applets=0, extra_imsi_prefixes=NULL WHERE id=?2", params![cfg.demo.max_profiles, TENANT])?))?;
         for name in &cfg.demo.templates {
             if db.with(|c| find_template(c, name))?.is_none() {
                 tracing::warn!("demo.templates: the platform has no template {name:?} (`freersp template list`); the test eSIM page leaves it out");
@@ -106,6 +137,8 @@ impl DemoState {
             // one build at a time: the checks and the import are not one
             // transaction (a build takes milliseconds)
             builds: Arc::new(tokio::sync::Semaphore::new(1)),
+            uploads: Arc::new(tokio::sync::Semaphore::new(UPLOADS_AT_ONCE)),
+            uploading: Default::default(),
             cfg,
             db,
             demo_db,
@@ -128,12 +161,27 @@ impl DemoState {
         cfg.smds.enabled = false;
         cfg.portal.enabled = false;
         cfg.demo.enabled = false;
+        // an uploaded profile is checked again when it is sent, by the page's rules
+        cfg.portal.allowed_imsi_prefixes = self.cfg.demo.allowed_imsi_prefixes.clone();
+        cfg.portal.max_upp_bytes = self.cfg.demo.max_upp_bytes;
         Arc::new(crate::es9p::AppState::new(Arc::new(cfg), self.demo_db.clone(), pki))
     }
 
     /// [`DemoState::es9p_state`] as a router, for a demo address of its own.
     pub fn es9p(&self, pki: Arc<crate::pki::ServerPki>) -> Router {
         crate::es9p::router(self.es9p_state(pki))
+    }
+
+    /// A slot for an upload-sized request from `ip` (`UploadSlot`).
+    fn upload_slot(&self, ip: IpAddr) -> PR<UploadSlot> {
+        let key = FailureLimiter::bucket(ip);
+        let mut busy = self.uploading.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.contains(&key) {
+            return Err(err(StatusCode::TOO_MANY_REQUESTS, "an upload from this address is under way; wait for it to finish"));
+        }
+        let permit = self.uploads.clone().try_acquire_owned().map_err(|_| err(StatusCode::SERVICE_UNAVAILABLE, "too many uploads at once; try again in a moment"))?;
+        busy.insert(key);
+        Ok(UploadSlot { _permit: permit, uploading: self.uploading.clone(), key })
     }
 
     fn ip(&self, req: &Request) -> IpAddr {
@@ -313,16 +361,23 @@ fn require_header(headers: &HeaderMap) -> PR<()> {
 /// The request's JSON body (bounded in size and time); the parser's message
 /// names fields, never values.
 async fn body<T: serde::de::DeserializeOwned>(req: Request, what: &str) -> PR<T> {
-    let bytes = tokio::time::timeout(BODY_TIMEOUT, axum::body::to_bytes(req.into_body(), MAX_BODY))
-        .await
-        .map_err(|_| err(StatusCode::REQUEST_TIMEOUT, "request body not received in time"))?
-        .map_err(|_| err(StatusCode::PAYLOAD_TOO_LARGE, "request too large"))?;
-    let bytes = Zeroizing::new(bytes.to_vec());
+    body_within(req, what, MAX_BODY).await
+}
+
+async fn body_within<T: serde::de::DeserializeOwned>(req: Request, what: &str, limit: usize) -> PR<T> {
+    // (into a buffer zeroized whatever happens: it may hold keys, or a whole profile)
+    let bytes = admin::read_body_within(req.into_body(), limit, BODY_TIMEOUT).await.map_err(|e| match e.0 {
+        StatusCode::PAYLOAD_TOO_LARGE => err(StatusCode::PAYLOAD_TOO_LARGE, "request too large"),
+        _ => e,
+    })?;
     serde_json::from_slice(&bytes).map_err(|e| {
         let m = e.to_string();
-        match m.starts_with("unknown field") {
-            true => err(StatusCode::BAD_REQUEST, m.split(" at line").next().unwrap_or("unknown field")),
-            false => err(StatusCode::BAD_REQUEST, format!("the body must be a JSON object: {what}")),
+        // an unknown field is named only when it is short and plain (it could be anything sent)
+        let name = m.strip_prefix("unknown field `").and_then(|r| r.split_once('`')).map(|(n, _)| n);
+        match name {
+            Some(n) if n.len() <= 32 && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') => err(StatusCode::BAD_REQUEST, format!("unknown field `{n}`; the fields: {what}")),
+            Some(_) => err(StatusCode::BAD_REQUEST, format!("unknown field; the fields: {what}")),
+            None => err(StatusCode::BAD_REQUEST, format!("the body must be a JSON object: {what}")),
         }
     })
 }
@@ -361,6 +416,8 @@ async fn config(State(ds): DS) -> PR<Json<Value>> {
         "iccid_prefix": d.iccid_prefix,
         "imsi_prefix": d.imsi_prefix,
         "allowed_imsi_prefixes": tenancy::parse_prefixes(&d.allowed_imsi_prefixes).unwrap_or_default(),
+        "uploads": d.uploads,
+        "max_upp_bytes": d.max_upp_bytes,
     })))
 }
 
@@ -372,6 +429,8 @@ struct MakeBody {
     imsi: Option<String>,
     ki: Option<Zeroizing<String>>,
     opc: Option<Zeroizing<String>>,
+    /// an uploaded profile package (DER, in base64), used as it is
+    upp: Option<Zeroizing<String>>,
 }
 
 /// `n` random decimal digits.
@@ -443,9 +502,33 @@ async fn make(State(ds): DS, req: Request) -> PR<Response> {
     if ds.attempts.try_acquire(ip).is_none() {
         return Err(err(StatusCode::TOO_MANY_REQUESTS, "too many attempts from this address; try again in a minute"));
     }
-    let b: MakeBody = body(req, "template, iccid, imsi, ki, opc (empty: random)").await?;
+    // hard limits on what is read: a body larger than a request can be is
+    // refused unread, and an upload-sized one (or one of unknown size) needs
+    // one of a few slots for the whole server
+    let d = &ds.cfg.demo;
+    let largest = if d.uploads { upload_body_limit(d.max_upp_bytes) } else { MAX_BODY };
+    let declared = req.headers().get(header::CONTENT_LENGTH).map(|v| v.to_str().ok().and_then(|v| v.parse::<u64>().ok()));
+    let too_large = || match d.uploads {
+        true => err(StatusCode::PAYLOAD_TOO_LARGE, format!("request too large: a profile package may have at most {} bytes", d.max_upp_bytes)),
+        false => err(StatusCode::PAYLOAD_TOO_LARGE, "request too large"),
+    };
+    let (limit, upload_slot) = match declared {
+        Some(None) => return Err(err(StatusCode::BAD_REQUEST, "bad Content-Length")),
+        Some(Some(n)) if n > largest as u64 => return Err(too_large()),
+        Some(Some(n)) if n <= MAX_BODY as u64 => (MAX_BODY, None),
+        _ if !d.uploads => (MAX_BODY, None),
+        _ => (largest, Some(ds.upload_slot(ip)?)),
+    };
+    let b: MakeBody = body_within(req, "template, iccid, imsi, ki, opc (empty: random); or upp", limit).await?;
     let Some(slot) = ds.makes.try_acquire(ip) else { return Err(hourly()) };
-    let r = make_profile(&ds, ip, b).await;
+    let r = match b.upp.is_some() {
+        true => make_uploaded(&ds, ip, b, upload_slot).await,
+        false => {
+            // (a template's request, of unknown size: received)
+            drop(upload_slot);
+            make_profile(&ds, ip, b).await
+        }
+    };
     if r.is_err() {
         // only profiles that were made count
         ds.makes.refund(ip, slot);
@@ -465,7 +548,8 @@ struct Wanted {
 fn wanted(ds: &DemoState, b: &MakeBody) -> PR<Wanted> {
     let d = &ds.cfg.demo;
     let bad = |m: String| err(StatusCode::BAD_REQUEST, m);
-    let template = given(&b.template).unwrap_or_else(|| d.templates[0].clone());
+    let Some(first) = d.templates.first() else { return Err(bad("this page makes profiles from uploads only (upp)".into())) };
+    let template = given(&b.template).unwrap_or_else(|| first.clone());
     if !d.templates.contains(&template) {
         return Err(bad(format!("unknown template; choose one of {}", d.templates.join(", "))));
     }
@@ -618,6 +702,109 @@ async fn make_profile(ds: &Arc<DemoState>, ip: IpAddr, b: MakeBody) -> PR<Value>
     if opc_generated {
         out["opc"] = json!(opc.as_str());
     }
+    Ok(out)
+}
+
+/// A profile from a visitor's own profile package (`upp`, DER in base64),
+/// used as it is: its ICCID, IMSI and keys (the keys are not sent back).  It
+/// must meet the rules for organisations' uploads (`tenancy::check_upp`),
+/// with the page's IMSI prefixes and no Java Card applications; they are
+/// checked again when it is sent.
+async fn make_uploaded(ds: &Arc<DemoState>, ip: IpAddr, b: MakeBody, upload_slot: Option<UploadSlot>) -> PR<Value> {
+    use base64::Engine;
+    let d = &ds.cfg.demo;
+    let bad = |m: &str| err(StatusCode::BAD_REQUEST, m);
+    if !d.uploads {
+        return Err(bad("this page does not take uploaded profiles"));
+    }
+    if [&b.template, &b.iccid, &b.imsi].iter().any(|v| given(v).is_some()) || [&b.ki, &b.opc].iter().any(|v| v.as_deref().is_some_and(|s| !s.trim().is_empty())) {
+        return Err(bad("an uploaded profile is used as it is: send upp alone (no template, ICCID, IMSI, Ki or OPc)"));
+    }
+    let encoded = b.upp.unwrap_or_default();
+    // (decoded into a buffer zeroized also when the decoding fails part way)
+    let mut upp = Zeroizing::new(Vec::with_capacity(encoded.len() / 4 * 3 + 3));
+    base64::engine::general_purpose::STANDARD.decode_vec(encoded.trim().as_bytes(), &mut upp).map_err(|_| bad("upp must be the profile package (DER) in base64"))?;
+    drop(encoded);
+    if upp.len() > d.max_upp_bytes {
+        return Err(err(StatusCode::PAYLOAD_TOO_LARGE, format!("the profile package is {} bytes; this page takes at most {}", upp.len(), d.max_upp_bytes)));
+    }
+    let expires = now() + d.lifetime_hours * 3600;
+    // the package is parsed only with the build permit, off the async workers:
+    // one at a time
+    let permit = tokio::time::timeout(Duration::from_secs(10), ds.builds.clone().acquire_owned())
+        .await
+        .ok()
+        .and_then(|p| p.ok())
+        .ok_or_else(|| err(StatusCode::SERVICE_UNAVAILABLE, "busy, try again"))?;
+    let (demo_db, cfg, tenant_id) = (ds.demo_db.clone(), ds.cfg.clone(), TENANT);
+    let made = admin::blocking(move || {
+        // (the slots are given back when this is done, also if the client is gone)
+        let (_p, _upload) = (permit, upload_slot);
+        let d = &cfg.demo;
+        // the page's own rules first, for plain messages
+        let not_upp = || anyhow!("not a profile package (a SAIP UPP, DER)");
+        let summary = rsp_asn1::saip::summarize(&upp).map_err(|_| not_upp())?;
+        if summary.has_applications {
+            bail!("this page does not take profiles with Java Card applications");
+        }
+        if !summary.unknown_pes.is_empty() {
+            let tags: Vec<String> = summary.unknown_pes.iter().map(|t| format!("{t:X}")).collect();
+            bail!("this page takes profile packages of SAIP 2.x elements only (it does not know tags {})", tags.join(", "));
+        }
+        let iccid = summary.header.map(|h| h.iccid).ok_or_else(not_upp)?;
+        demo_db.with(|c| {
+            let n: i64 = c.query_row("SELECT count(*) FROM profiles WHERE tenant_id=?1", [tenant_id], |r| r.get(0))?;
+            if n >= d.max_profiles {
+                bail!("the demo is full ({n} profiles); profiles are deleted {} hours after they are made, try again later", d.lifetime_hours);
+            }
+            let taken: Option<i64> = c.query_row("SELECT 1 FROM profiles WHERE tenant_id=?1 AND iccid=?2", params![tenant_id, iccid], |r| r.get(0)).optional()?;
+            if taken.is_some() {
+                bail!("a demo profile with this ICCID ({iccid}) exists; give your profile another ICCID, or try again once that one is deleted");
+            }
+            Ok(())
+        })?;
+        let policy = tenancy::UppPolicy { allowed_imsi_prefixes: tenancy::parse_prefixes(&d.allowed_imsi_prefixes)?, max_upp_bytes: d.max_upp_bytes };
+        let cx = ImportCtx { tenant_id, actor: ACTOR, policy: Some(&policy) };
+        let p = crate::inventory::import_profile(&demo_db, &cx, &upp, &Default::default(), None)?;
+        let spec = crate::inventory::OrderSpec {
+            kind: crate::inventory::OrderKind::Single,
+            profile_ids: vec![p.id],
+            matching_id: Some(sha_matching_id()),
+            max_downloads: None,
+            bound_eid: None,
+            expires_at: Some(expires),
+            confirmation_code: None,
+            note: None,
+            tenant_order_cap: None,
+        };
+        let order = match crate::inventory::create_order(&demo_db, Scope::Tenant(tenant_id), &spec, ACTOR) {
+            Ok(o) => o,
+            Err(e) => {
+                // a profile without its activation code is no use: take it back
+                demo_db.tx(|tx| remove_profile(tx, tenant_id, p.id))?;
+                return Err(e);
+            }
+        };
+        // the uploader's address, with the profile (deleted with it); the
+        // profile and its code exist now, whatever becomes of this note
+        if let Err(e) = demo_db.with(|c| db::log_event(c, Some(p.id), Some(order.id), ACTOR, "demo-make", &format!("uploaded from {ip} ({} bytes)", upp.len()))) {
+            tracing::warn!(profile = p.id, "demo: upload not noted: {e:#}");
+        }
+        Ok((p, order, upp.len()))
+    })
+    .await;
+    let (p, order, size) = made.map_err(|e| match e.1.starts_with("the demo is full") {
+        true => err(StatusCode::SERVICE_UNAVAILABLE, e.1),
+        false => e,
+    })?;
+    tracing::info!(%ip, iccid = %p.iccid, bytes = size, "demo profile uploaded");
+    let addr = ds.cfg.demo_smdp_address();
+    let mut out = code_json(addr, &util::activation_code(addr, &order.matching_id, false));
+    out["uploaded"] = json!(true);
+    out["iccid"] = json!(p.iccid);
+    out["imsi"] = json!(p.imsi);
+    out["generated"] = json!([]);
+    out["expires_at"] = json!(util::fmt_time(expires));
     Ok(out)
 }
 

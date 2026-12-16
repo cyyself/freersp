@@ -164,7 +164,8 @@ mail_from = "portal@example.com"
 
 # Test eSIM page: a page of the portal (an option in its top bar) where anyone,
 # without an account, makes a test eSIM from one of the platform's templates,
-# with given or random ICCID/IMSI/Ki/OPc, and downloads it; deleted when its
+# with given or random ICCID/IMSI/Ki/OPc, or uploads a profile package of
+# their own, and downloads it; deleted when its
 # activation code expires. Everything it makes is in its own SQLite database
 # (see docs/demo.md). Needs [portal] enabled.
 #[demo]
@@ -181,7 +182,9 @@ mail_from = "portal@example.com"
 #per_address_per_hour = 10
 #iccid_prefix = "8999"          # random ICCIDs: prefix, random digits, Luhn digit
 #imsi_prefix = "00101"          # random IMSIs
-#allowed_imsi_prefixes = ["001", "999"]   # IMSIs visitors may give
+#allowed_imsi_prefixes = ["001", "999"]   # IMSIs visitors may give (or upload)
+#uploads = true                 # visitors may upload a profile package (.der) of their own
+#max_upp_bytes = 65536          # its largest size (at most 131072)
 
 # Built-in SM-DS (push to an EID without a QR code). Needs a DSauth certificate
 # chaining to a CI the eUICCs trust, and a second name for this server.

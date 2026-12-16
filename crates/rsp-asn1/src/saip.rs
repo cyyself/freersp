@@ -15,16 +15,44 @@ pub const PE_HEADER: u32 = 0xA0;
 /// Tag of the End PE (`end`, alternative 10 of the CHOICE).
 pub const PE_END: u32 = 0xAA;
 
-/// Split a UPP into its top-level PE TLVs (borrowing their raw encoding).
+/// Split a UPP into its top-level PE TLVs (borrowing their raw encoding):
+/// at most [`MAX_PES`] (refused beyond, before collecting more).
 pub fn split_pes(upp: &[u8]) -> Result<Vec<Tlv<'_>>, Error> {
     if upp.is_empty() {
         return Err(Error::InvalidUpp("empty"));
     }
-    let pes = tlv::Children::new(upp).all()?;
-    if pes.iter().any(|p| !p.is_constructed()) {
-        return Err(Error::InvalidUpp("top-level element is not a constructed ProfileElement"));
+    let mut pes = Vec::new();
+    for p in tlv::Children::new(upp) {
+        let p = p?;
+        if !p.is_constructed() {
+            return Err(Error::InvalidUpp("top-level element is not a constructed ProfileElement"));
+        }
+        if pes.len() == MAX_PES {
+            return Err(Error::InvalidUpp("too many profile elements"));
+        }
+        pes.push(p);
     }
     Ok(pes)
+}
+
+/// The first top-level PE of a UPP, the whole of which is checked as
+/// [`split_pes`] does, without collecting it.
+fn first_pe(upp: &[u8]) -> Result<Tlv<'_>, Error> {
+    if upp.is_empty() {
+        return Err(Error::InvalidUpp("empty"));
+    }
+    let mut first = None;
+    for (n, p) in tlv::Children::new(upp).enumerate() {
+        let p = p?;
+        if !p.is_constructed() {
+            return Err(Error::InvalidUpp("top-level element is not a constructed ProfileElement"));
+        }
+        if n == MAX_PES {
+            return Err(Error::InvalidUpp("too many profile elements"));
+        }
+        first.get_or_insert(p);
+    }
+    first.ok_or(Error::InvalidUpp("empty"))
 }
 
 /// Information taken from the ProfileHeader PE.
@@ -39,8 +67,7 @@ pub struct UppHeader {
 
 /// Parse the header PE and return its information.
 pub fn parse_header(upp: &[u8]) -> Result<UppHeader, Error> {
-    let pes = split_pes(upp)?;
-    let header = pes.first().ok_or(Error::InvalidUpp("empty"))?;
+    let header = &first_pe(upp)?;
     if header.tag != PE_HEADER {
         return Err(Error::InvalidUpp("first ProfileElement is not the header"));
     }
@@ -48,8 +75,17 @@ pub fn parse_header(upp: &[u8]) -> Result<UppHeader, Error> {
     let mut minor = None;
     let mut ptype = None;
     let mut iccid = None;
+    let mut seen = std::collections::HashSet::new();
     for f in header.children() {
         let f = f?;
+        // (each field once, and the primitive ones primitive: the eUICC reads
+        // the same ICCID as this)
+        if !seen.insert(f.tag) {
+            return Err(Error::InvalidUpp("header field twice"));
+        }
+        if (0xA0..=0xA3).contains(&f.tag) {
+            return Err(Error::InvalidUpp("header field constructed"));
+        }
         match f.tag {
             0x80 => major = Some(tlv::decode_int(f.value)?),
             0x81 => minor = Some(tlv::decode_int(f.value)?),
@@ -260,18 +296,23 @@ fn known_pe(tag: u32) -> bool {
 
 /// Whether a (constructed) element of the USIM application declares a file
 /// with the identifier 6F07 (EF.IMSI there; other ADFs use 6F07 for other
-/// files, e.g. EF.IST of the ISIM).
+/// files, e.g. EF.IST of the ISIM): a file ID (`83`) in a file descriptor
+/// (`A1` in a File), not file content (`83` in the File itself).
 fn declares_imsi_file(t: &Tlv<'_>, depth: usize) -> Result<bool, Error> {
+    declares_identity_fid(t, depth, false)
+}
+
+fn declares_identity_fid(t: &Tlv<'_>, depth: usize, in_descriptor: bool) -> Result<bool, Error> {
     if depth > 16 {
         return Err(Error::InvalidUpp("profile element nested too deeply"));
     }
     for c in t.children() {
         let c = c?;
         if c.is_constructed() {
-            if declares_imsi_file(&c, depth + 1)? {
+            if declares_identity_fid(&c, depth + 1, c.tag == 0xA1)? {
                 return Ok(true);
             }
-        } else if c.tag == 0x83 && is_identity_fid(c.value) {
+        } else if in_descriptor && c.tag == 0x83 && is_identity_fid(c.value) {
             return Ok(true);
         }
     }
@@ -355,24 +396,23 @@ fn sfi_of(v: &[u8]) -> Option<u8> {
 /// proprietary information `A5` (itself made of unique primitive elements).
 /// BER-constructed encodings of primitive values are refused.
 fn fcp_shape_ok(fcp: &Tlv<'_>) -> Result<bool, Error> {
-    let mut seen = Vec::new();
+    // (sets: many distinct multi-byte tags cost no quadratic time)
+    let mut seen = std::collections::HashSet::new();
     for e in fcp.children() {
         let e = e?;
-        if seen.contains(&e.tag) {
+        if !seen.insert(e.tag) {
             return Ok(false);
         }
-        seen.push(e.tag);
         if e.is_constructed() {
             if e.tag != 0xA5 {
                 return Ok(false);
             }
-            let mut inner = Vec::new();
+            let mut inner = std::collections::HashSet::new();
             for x in e.children() {
                 let x = x?;
-                if x.is_constructed() || inner.contains(&x.tag) {
+                if x.is_constructed() || !inner.insert(x.tag) {
                     return Ok(false);
                 }
-                inner.push(x.tag);
             }
         }
     }
@@ -634,9 +674,7 @@ fn has_link_path(t: &Tlv<'_>, depth: usize) -> Result<bool, Error> {
 /// Inspect a UPP: header, PE list, IMSIs, applets.  Fails on malformed DER.
 pub fn summarize(upp: &[u8]) -> Result<UppSummary, Error> {
     let pes = split_pes(upp)?;
-    if pes.len() > MAX_PES {
-        return Err(Error::InvalidUpp("too many profile elements"));
-    }
+    let (usims, csims) = (pes.iter().filter(|p| p.tag == PE_USIM).count(), pes.iter().filter(|p| p.tag == PE_CSIM).count());
     let mut s = UppSummary { header: Some(parse_header(upp)?), ..Default::default() };
     let (usim_adf, usim_adf_ok) = match pes.iter().find(|p| p.tag == PE_USIM) {
         Some(p) => adf_fid(p)?,
@@ -775,7 +813,7 @@ pub fn summarize(upp: &[u8]) -> Result<UppSummary, Error> {
             }
         }
         // one USIM and at most one CSIM per profile
-        if (pe.tag == PE_USIM && pes.iter().filter(|p| p.tag == PE_USIM).count() > 1) || (pe.tag == PE_CSIM && pes.iter().filter(|p| p.tag == PE_CSIM).count() > 1) {
+        if (pe.tag == PE_USIM && usims > 1) || (pe.tag == PE_CSIM && csims > 1) {
             s.imsi_unclear = true;
         }
         match pe.tag {
@@ -933,6 +971,41 @@ mod tests {
         assert_eq!(split_pes(&upp).unwrap().len(), 5);
         assert!(parse_header(&upp[..upp.len() - 1]).is_err());
         assert!(parse_header(b"\x04\x00").is_err());
+        // a field twice (two ICCIDs), or a primitive field constructed
+        let iccid = tlv::tlv(0x83, &crate::bcd::iccid_to_plain_bcd("8900101000000000017").unwrap());
+        for bad in [[tlv::tlv(0x80, &[2]), iccid.clone(), iccid.clone()].concat(), [tlv::tlv(0x80, &[2]), tlv::tlv(0xA3, &iccid)].concat()] {
+            assert!(parse_header(&tlv::tlv(PE_HEADER, &bad)).is_err());
+        }
+    }
+
+    /// More than MAX_PES elements: refused, by the header parser too.
+    #[test]
+    fn too_many_pes() {
+        let upp = [0xA0u8, 0x00].repeat(MAX_PES + 1);
+        assert!(matches!(split_pes(&upp), Err(Error::InvalidUpp("too many profile elements"))));
+        assert!(matches!(parse_header(&upp), Err(Error::InvalidUpp("too many profile elements"))));
+        assert_eq!(split_pes(&upp[..2 * MAX_PES]).unwrap().len(), MAX_PES);
+    }
+
+    /// A file's content may be the bytes 6F 07; only a file ID (in a file
+    /// descriptor) names EF.IMSI.
+    #[test]
+    fn content_6f07_is_not_a_file_id() {
+        let with = |file: Vec<u8>| {
+            let base = synthetic_upp_with_imsi("8900101000000000017", "001010123456789", 1, 10);
+            let pes = split_pes(&base).unwrap();
+            let mf = tlv::tlv_parts(0xB0, &[&tlv::tlv(0xA0, &tlv::tlv(0x80, &[1])), &file]);
+            let mut out = pes[0].raw.to_vec();
+            out.extend_from_slice(&mf);
+            for p in &pes[1..] {
+                out.extend_from_slice(p.raw);
+            }
+            summarize(&out).unwrap()
+        };
+        let fill = with(tlv::tlv(0xA3, &[tlv::tlv(0xA1, &tlv::tlv(0x83, &[0x2F, 0xE2])), tlv::tlv(0x83, &[0x6F, 0x07])].concat()));
+        assert!(!fill.imsi_aliased, "{fill:?}");
+        let declared = with(tlv::tlv(0xA3, &tlv::tlv(0xA1, &tlv::tlv(0x83, &[0x6F, 0x07]))));
+        assert!(declared.imsi_aliased, "{declared:?}");
     }
 }
 

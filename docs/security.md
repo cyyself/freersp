@@ -102,7 +102,12 @@ instead.
   Ki or OPc it generated, once, to the visitor who made the profile.
 * Test eSIM page: no accounts, so it is bounded by limits (per address and hour,
   profiles at once), IMSIs within `demo.allowed_imsi_prefixes` (test networks
-  by default), and its profiles' deletion (with their activation codes,
+  by default; an uploaded profile's too, with no Java Card applications, at
+  most `demo.max_upp_bytes` (128 KiB at most): a request declaring more is
+  refused unread, any body is read up to that size only, at most 8 such
+  requests are received at once, one per address, and their packages
+  parsed one at a time),
+  and its profiles' deletion (with their activation codes,
   sessions, requests, notifications and audit entries) by the periodic
   clean-up once `demo.lifetime_hours` have passed (a download still under
   way defers it). Its POST requests (make, status, delete) need the

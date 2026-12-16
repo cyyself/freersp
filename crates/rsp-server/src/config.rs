@@ -93,8 +93,15 @@ pub struct DemoConfig {
     pub iccid_prefix: String,
     /// Random IMSIs: this prefix (MCC and MNC) and random digits (15 digits).
     pub imsi_prefix: String,
-    /// The IMSIs visitors may give (test networks by default).
+    /// The IMSIs visitors may give (test networks by default), in the
+    /// fields and in an uploaded profile.
     pub allowed_imsi_prefixes: Vec<String>,
+    /// Visitors may also upload a profile package of their own (a SAIP
+    /// UPP, DER), used as it is: its ICCID, IMSI and keys.
+    pub uploads: bool,
+    /// The largest profile package a visitor may upload, in bytes: 64 KiB by
+    /// default, at most 128 KiB (TS.48 test profiles are about 12 KiB).
+    pub max_upp_bytes: usize,
 }
 
 impl Default for DemoConfig {
@@ -111,6 +118,8 @@ impl Default for DemoConfig {
             iccid_prefix: "8999".into(),
             imsi_prefix: "00101".into(),
             allowed_imsi_prefixes: vec!["001".into(), "999".into()],
+            uploads: true,
+            max_upp_bytes: 64 * 1024,
         }
     }
 }
@@ -637,6 +646,8 @@ impl Config {
         range("limits.max_notifications_per_tenant", l.max_notifications_per_tenant, 1, 1_000_000_000)?;
         // (also when the page is off: its profiles are still deleted when they expire)
         range("demo.lifetime_hours", self.demo.lifetime_hours, 1, 720)?;
+        // (a hard ceiling: anyone may upload)
+        range("demo.max_upp_bytes", i64::try_from(self.demo.max_upp_bytes).unwrap_or(i64::MAX), 1024, crate::demo::MAX_UPLOAD_BYTES as i64)?;
         Ok(())
     }
 
@@ -894,8 +905,8 @@ impl Config {
                 bail!("demo.listen {} overlaps {name} {o}", d.listen);
             }
         }
-        if d.templates.is_empty() {
-            bail!("demo.templates: name at least one of the platform's templates (`freersp template list`)");
+        if d.templates.is_empty() && !d.uploads {
+            bail!("demo.templates: name at least one of the platform's templates (`freersp template list`), or allow uploads (demo.uploads)");
         }
         for (i, t) in d.templates.iter().enumerate() {
             if t.trim().is_empty() || t.trim() != t {
@@ -913,7 +924,9 @@ impl Config {
         }
         let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
         // random values must rarely collide: at least 100 per profile kept
-        let room = |free: usize| 10f64.powi(free as i32) >= 100.0 * d.max_profiles as f64;
+        // (random values only for templates: an upload brings its own)
+        let random = !d.templates.is_empty();
+        let room = |free: usize| !random || 10f64.powi(free as i32) >= 100.0 * d.max_profiles as f64;
         if !digits(&d.iccid_prefix) || !(2..=12).contains(&d.iccid_prefix.len()) {
             bail!("demo.iccid_prefix must be 2..12 digits (random ICCIDs are 19 digits)");
         }
@@ -933,7 +946,7 @@ impl Config {
         if allowed.is_empty() {
             bail!("demo.allowed_imsi_prefixes: name at least one prefix");
         }
-        if !allowed.iter().any(|p| d.imsi_prefix.starts_with(p.as_str())) {
+        if random && !allowed.iter().any(|p| d.imsi_prefix.starts_with(p.as_str())) {
             bail!("demo.imsi_prefix {} is not in demo.allowed_imsi_prefixes", d.imsi_prefix);
         }
         Ok(())

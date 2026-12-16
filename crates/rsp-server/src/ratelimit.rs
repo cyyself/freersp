@@ -31,7 +31,7 @@ impl FailureLimiter {
     }
 
     /// IPv6 clients usually own a whole /64: count them per /64.
-    fn bucket(ip: IpAddr) -> IpAddr {
+    pub fn bucket(ip: IpAddr) -> IpAddr {
         match ip {
             IpAddr::V6(v6) if !v6.is_loopback() => {
                 let s = v6.segments();
